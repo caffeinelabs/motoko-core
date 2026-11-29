@@ -2032,7 +2032,9 @@ module {
     fromIter(self)
   };
 
-  /// Appends all elements from `added` to the end of `list`.
+  /// Appends all elements from `added` to the end of `list`. `added` may be
+  /// `list` itself.
+  ///
   /// Example:
   /// ```motoko include=import
   /// let list = List.fromArray<Nat>([1, 2]);
@@ -2045,8 +2047,13 @@ module {
   ///
   /// Space: `O(size(added))`
   public func append<T>(self : List<T>, added : List<T>) {
-    reserve(self, size(added));
+    let count = size(added);
+    reserve(self, count);
 
+    // Copy exactly `count` elements: when `added` is `self`, the copies
+    // written at the end must not be read again. The blocks are read after
+    // reserve, which may have replaced the index block.
+    var remaining = count;
     let blocks = added.blocks;
     let blockCount = blocks.size();
 
@@ -2058,10 +2065,12 @@ module {
 
       var j = 0;
       while (j < sz) {
+        if (remaining == 0) return;
         switch (db[j]) {
           case (?x) addUnsafe(self, x);
           case null return
         };
+        remaining -= 1;
         j += 1
       };
       i += 1

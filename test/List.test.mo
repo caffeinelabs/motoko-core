@@ -1987,6 +1987,23 @@ func testReverseForEachEntry(n : Nat) : Bool {
   true
 };
 
+func testAppendToItself(n : Nat) : Bool {
+  // a list built directly, and one with a spare data block left by removeLast
+  let direct = List.tabulate<Nat>(n, func i = i);
+  let shrunk = List.tabulate<Nat>(n + 3, func i = i);
+  for (_ in Nat.range(0, 3)) ignore shrunk.removeLast();
+  let expected = Array.tabulate(2 * n, func i = i % n);
+  for (list in [direct, shrunk].values()) {
+    list.append(list);
+    assertValid(list);
+    if (list.toArray() != expected) {
+      Debug.print("append to itself: expected " # debug_show (expected) # ", got " # debug_show (list.toArray()));
+      return false
+    }
+  };
+  true
+};
+
 func runAllTests() {
   runTest("testNew", testNew);
   runTest("testInit", testInit);
@@ -2037,7 +2054,8 @@ func runAllTests() {
   runTest("testMin", testMin);
   runTest("testMax", testMax);
   runTest("testReader", testReader);
-  runTest("testReverseForEachEntry", testReverseForEachEntry)
+  runTest("testReverseForEachEntry", testReverseForEachEntry);
+  runTest("testAppendToItself", testAppendToItself)
 };
 
 // Run all tests
