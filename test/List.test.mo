@@ -2022,6 +2022,33 @@ func testIteratorsAfterEnd(n : Nat) : Bool {
   true
 };
 
+func testReverseIterShrinking(n : Nat) : Bool {
+  // Removing the element just visited keeps a reverse iteration going.
+  // Removing more, which includes the element the iterator visits next,
+  // makes it trap with "List shrunk during reverse iteration"; a test in
+  // this file cannot catch a trap, so that case is not exercised here.
+  let a = List.tabulate<Nat>(n, func i = i);
+  var countA = 0;
+  for (_ in a.reverseValues()) {
+    countA += 1;
+    ignore a.removeLast()
+  };
+
+  let b = List.tabulate<Nat>(n, func i = i);
+  var countB = 0;
+  for ((i, x) in b.reverseEnumerate()) {
+    if (i != x) return false;
+    countB += 1;
+    ignore b.removeLast()
+  };
+
+  if (countA != n or countB != n or not a.isEmpty() or not b.isEmpty()) {
+    Debug.print("reverse iteration while removing: " # countA.toText() # ", " # countB.toText() # ", expected " # n.toText());
+    return false
+  };
+  true
+};
+
 func runAllTests() {
   runTest("testNew", testNew);
   runTest("testInit", testInit);
@@ -2074,7 +2101,8 @@ func runAllTests() {
   runTest("testReader", testReader);
   runTest("testReverseForEachEntry", testReverseForEachEntry);
   runTest("testAppendToItself", testAppendToItself);
-  runTest("testIteratorsAfterEnd", testIteratorsAfterEnd)
+  runTest("testIteratorsAfterEnd", testIteratorsAfterEnd);
+  runTest("testReverseIterShrinking", testReverseIterShrinking)
 };
 
 // Run all tests

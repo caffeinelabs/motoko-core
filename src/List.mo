@@ -50,6 +50,8 @@ module {
 
   let INTERNAL_ERROR = "List: internal error";
 
+  let REVERSE_SHRUNK = "List shrunk during reverse iteration";
+
   /// Creates a new empty List for elements of type T.
   ///
   /// Example:
@@ -1901,6 +1903,9 @@ module {
   /// Note: This does not create a snapshot. If the returned iterator is not consumed at once,
   /// and instead the consumption of the iterator is interleaved with other operations on the
   /// List, then this may lead to unexpected results.
+  /// In particular, the iterator traps with "List shrunk during reverse
+  /// iteration" when it reaches an element that was removed after it was
+  /// created.
   ///
   /// Runtime: `O(1)`
   public func reverseValues<T>(self : List<T>) : Types.Iter<T> = object {
@@ -1918,11 +1923,19 @@ module {
         // calls keep returning null instead of underflowing blockIndex
         if (blockIndex <= 1) return null;
         blockIndex -= 1;
-        db := self.blocks[blockIndex];
+        let blocks = self.blocks;
+        // the List shrank below the iterator
+        if (blockIndex >= blocks.size() or blocks[blockIndex].size() == 0) Prim.trap REVERSE_SHRUNK;
+        db := blocks[blockIndex];
         elementIndex := db.size() - 1
       };
 
-      db[elementIndex]
+      let slot = db[elementIndex];
+      switch (slot) {
+        case (?_) slot;
+        // a removed element: the List shrank since the iterator was created
+        case null Prim.trap REVERSE_SHRUNK
+      }
     }
   };
 
@@ -1943,6 +1956,9 @@ module {
   /// Note: This does not create a snapshot. If the returned iterator is not consumed at once,
   /// and instead the consumption of the iterator is interleaved with other operations on the
   /// List, then this may lead to unexpected results.
+  /// In particular, the iterator traps with "List shrunk during reverse
+  /// iteration" when it reaches an element that was removed after it was
+  /// created.
   ///
   /// Runtime: `O(1)`
   ///
@@ -1963,7 +1979,10 @@ module {
         // calls keep returning null instead of underflowing blockIndex
         if (blockIndex <= 1) return null;
         blockIndex -= 1;
-        db := self.blocks[blockIndex];
+        let blocks = self.blocks;
+        // the List shrank below the iterator
+        if (blockIndex >= blocks.size() or blocks[blockIndex].size() == 0) Prim.trap REVERSE_SHRUNK;
+        db := blocks[blockIndex];
         elementIndex := db.size() - 1
       };
       switch (db[elementIndex]) {
@@ -1971,7 +1990,8 @@ module {
           i -= 1;
           return ?(i, x)
         };
-        case (_) Prim.trap INTERNAL_ERROR
+        // a removed element: the List shrank since the iterator was created
+        case (_) Prim.trap REVERSE_SHRUNK
       }
     }
   };
