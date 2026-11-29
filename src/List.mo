@@ -293,7 +293,8 @@ module {
   ///
   /// ```motoko include=import
   /// let list = List.repeat<Nat>(2, 4); // [2, 2, 2, 2]
-  /// list.addRepeat(2, 1); // [2, 2, 2, 2, 1, 1]
+  /// list.addRepeat(1, 2); // adds 2 copies of 1
+  /// assert list.toArray() == [2, 2, 2, 2, 1, 1];
   /// ```
   ///
   /// The List size is in practice limited only by available memory; the
@@ -315,7 +316,7 @@ module {
   ///
   /// Runtime: `O(size)`
   ///
-  /// Space: `O(1)`
+  /// Space: `O(sqrt(size))` if the index block shrinks, otherwise `O(1)`
   public func truncate<T>(self : List<T>, newSize : Nat) {
     if (newSize > size(self)) return;
 
@@ -573,7 +574,7 @@ module {
   ///
   /// Runtime: O(size)
   ///
-  /// Space: O(size)
+  /// Space: O(1)
   ///
   /// *Runtime and space assumes that `f` runs in O(1) time and space.
   public func mapInPlace<T>(self : List<T>, f : T -> T) {
@@ -784,7 +785,7 @@ module {
   ///
   /// Runtime: `O(size)`
   ///
-  /// Space: `O(sqrt(size))` if `list` was truncated otherwise `O(1)`
+  /// Space: `O(sqrt(size))` if the index block shrinks, otherwise `O(1)`
   public func retain<T>(self : List<T>, predicate : T -> Bool) {
     self.blockIndex := 1;
     self.elementIndex := 0;
@@ -1200,7 +1201,7 @@ module {
     } else null
   };
 
-  /// Overwrites the current element at `index` with `element`.
+  /// Overwrites the current element at `index` with `value`.
   /// Traps if `index` >= size, error message may not be descriptive. Indexing is zero-based.
   ///
   /// Example:
@@ -1280,8 +1281,9 @@ module {
     }
   };
 
-  /// Sorts the elements in the list according to `compare`.
-  /// Sort is deterministic, stable, and in-place.
+  /// Returns a new list with the elements of `list` sorted according to
+  /// `compare`. `list` itself is not modified. Sort is deterministic and
+  /// stable.
   ///
   /// Example:
   /// ```motoko include=import
@@ -1308,7 +1310,7 @@ module {
   /// Checks whether the `list` is sorted.
   ///
   /// Example:
-  /// ```
+  /// ```motoko include=import
   /// import Nat "mo:core/Nat";
   ///
   /// let list = List.fromArray<Nat>([1, 2, 3]);
@@ -1353,7 +1355,7 @@ module {
   /// Remove adjacent duplicates from the `list`, if the `list` is sorted all elements will be unique.
   ///
   /// Example:
-  /// ```
+  /// ```motoko include=import
   /// import Nat "mo:core/Nat";
   ///
   /// let list = List.fromArray<Nat>([1, 1, 2, 2, 3]);
@@ -1363,7 +1365,7 @@ module {
   ///
   /// Runtime: O(size)
   ///
-  /// Space: O(1)
+  /// Space: `O(sqrt(size))` if the index block shrinks, otherwise `O(1)`
   public func deduplicate<T>(self : List<T>, equal : (implicit : (T, T) -> Bool)) {
     var prev = switch (first(self)) {
       case (?x) x;
@@ -1426,7 +1428,7 @@ module {
     nextIndexOf(self, equal, element, 0)
   };
 
-  /// Returns the index of the next occurence of `element` in the `list` starting from the `from` index (inclusive).
+  /// Returns the index of the next occurrence of `element` in the `list`, searching from index `fromInclusive` on.
   ///
   /// Traps if `fromInclusive >= size(list)`.
   ///
@@ -1495,7 +1497,7 @@ module {
     size(self)
   );
 
-  /// Returns the index of the previous occurence of `element` in the `list` starting from the `from` index (exclusive).
+  /// Returns the index of the previous occurrence of `element` in the `list`, searching backwards from just before index `fromExclusive`.
   ///
   /// Traps if `fromExclusive > size(list)`. Note that `fromExclusive = size(list)`
   /// is valid and starts the search from the end of the list.
@@ -1985,7 +1987,7 @@ module {
   ///
   /// Runtime: `O(1)`
   ///
-  /// Warning: Allocates memory on the heap to store ?(T, Nat).
+  /// Warning: Allocates memory on the heap to store ?(Nat, T).
   public func reverseEnumerate<T>(self : List<T>) : Types.Iter<(Nat, T)> = object {
     var i = size(self);
     var blockIndex = self.blockIndex;
@@ -2030,7 +2032,7 @@ module {
   /// list.add("A");
   /// list.add("B");
   /// list.add("C");
-  /// list.keys().toArray() // [0, 1, 2]
+  /// assert list.keys().toArray() == [0, 1, 2];
   /// ```
   ///
   /// Note: This does not create a snapshot. If the returned iterator is not consumed at once,
@@ -2379,7 +2381,7 @@ module {
   ///
   /// Runtime: `O(size)`
   ///
-  /// Space: `O(size)`
+  /// Space: `O(1)`
   ///
   /// *Runtime and space assumes that `f` runs in O(1) time and space.
   public func forEach<T>(self : List<T>, f : T -> ()) {
@@ -2422,7 +2424,7 @@ module {
   ///
   /// Runtime: `O(size)`
   ///
-  /// Space: `O(size)`
+  /// Space: `O(1)`
   ///
   /// *Runtime and space assumes that `f` runs in O(1) time and space.
   public func forEachEntry<T>(self : List<T>, f : (Nat, T) -> ()) {
@@ -2553,15 +2555,16 @@ module {
   };
 
   /// Returns a new array containing elements from `list` starting at index `fromInclusive` up to (but not including) index `toExclusive`.
-  /// If the indices are out of bounds, they are clamped to the array bounds.
+  /// Negative indices are relative to the end of the list. For example, `-1` corresponds to the last element in the list.
+  /// If the indices are out of bounds, they are clamped to the list bounds.
   ///
   /// ```motoko include=import
-  /// let array = List.fromArray<Nat>([1, 2, 3, 4, 5]);
+  /// let list = List.fromArray<Nat>([1, 2, 3, 4, 5]);
   ///
-  /// let slice1 = array.sliceToArray(1, 4);
+  /// let slice1 = list.sliceToArray(1, 4);
   /// assert slice1 == [2, 3, 4];
   ///
-  /// let slice2 = array.sliceToArray(1, -1);
+  /// let slice2 = list.sliceToArray(1, -1);
   /// assert slice2 == [2, 3, 4];
   /// ```
   ///
@@ -2574,18 +2577,19 @@ module {
   };
 
   /// Returns a new var array containing elements from `list` starting at index `fromInclusive` up to (but not including) index `toExclusive`.
-  /// If the indices are out of bounds, they are clamped to the array bounds.
+  /// Negative indices are relative to the end of the list. For example, `-1` corresponds to the last element in the list.
+  /// If the indices are out of bounds, they are clamped to the list bounds.
   ///
   /// ```motoko include=import
   /// import VarArray "mo:core/VarArray";
   /// import Nat "mo:core/Nat";
   ///
-  /// let array = List.fromArray<Nat>([1, 2, 3, 4, 5]);
+  /// let list = List.fromArray<Nat>([1, 2, 3, 4, 5]);
   ///
-  /// let slice1 = array.sliceToVarArray(1, 4);
+  /// let slice1 = list.sliceToVarArray(1, 4);
   /// assert slice1.equal([var 2, 3, 4], Nat.equal);
   ///
-  /// let slice2 = array.sliceToVarArray(1, -1);
+  /// let slice2 = list.sliceToVarArray(1, -1);
   /// assert slice2.equal([var 2, 3, 4], Nat.equal);
   /// ```
   ///
@@ -2616,7 +2620,7 @@ module {
   ///
   /// Runtime: `O(size)`
   ///
-  /// Space: `O(size)`
+  /// Space: `O(1)`
   ///
   /// *Runtime and space assumes that `f` runs in O(1) time and space.
   public func reverseForEachEntry<T>(self : List<T>, f : (Nat, T) -> ()) {
@@ -2662,7 +2666,7 @@ module {
   ///
   /// Runtime: `O(size)`
   ///
-  /// Space: `O(size)`
+  /// Space: `O(1)`
   ///
   /// *Runtime and space assumes that `f` runs in O(1) time and space.
   public func reverseForEach<T>(self : List<T>, f : T -> ()) {
@@ -2695,10 +2699,10 @@ module {
   /// import Nat "mo:core/Nat";
   ///
   /// let list = List.fromArray<Nat>([1, 2, 3, 4, 5]);
-  /// list.forEachInRange(func x = Debug.print(x.toText()), 1, 2); // prints 2 and 3
+  /// list.forEachInRange(func x = Debug.print(x.toText()), 1, 3); // prints 2 and 3
   /// ```
   ///
-  /// Runtime: `O(toExclusive - fromExclusive)`
+  /// Runtime: `O(toExclusive - fromInclusive)`
   ///
   /// Space: `O(1)`
   public func forEachInRange<T>(self : List<T>, f : T -> (), fromInclusive : Nat, toExclusive : Nat) {
@@ -3020,7 +3024,7 @@ module {
   };
 
   /// Collapses the elements in `list` into a single value by starting with `base`
-  /// and progessively combining elements into `base` with `combine`. Iteration runs
+  /// and progressively combining elements into `base` with `combine`. Iteration runs
   /// left to right.
   ///
   /// Example:
@@ -3036,7 +3040,7 @@ module {
   ///
   /// Space: `O(1)`
   ///
-  /// *Runtime and space assumes that `combine` runs in O(1)` time and space.
+  /// *Runtime and space assumes that `combine` runs in `O(1)` time and space.
   public func foldLeft<A, T>(self : List<T>, base : A, combine : (A, T) -> A) : A {
     var accumulation = base;
 
@@ -3063,7 +3067,7 @@ module {
   };
 
   /// Collapses the elements in `list` into a single value by starting with `base`
-  /// and progessively combining elements into `base` with `combine`. Iteration runs
+  /// and progressively combining elements into `base` with `combine`. Iteration runs
   /// right to left.
   ///
   /// Example:
@@ -3079,7 +3083,7 @@ module {
   ///
   /// Space: `O(1)`
   ///
-  /// *Runtime and space assumes that `combine` runs in O(1)` time and space.
+  /// *Runtime and space assumes that `combine` runs in `O(1)` time and space.
   public func foldRight<T, A>(self : List<T>, base : A, combine : (T, A) -> A) : A {
     var accumulation = base;
 
@@ -3179,7 +3183,7 @@ module {
   ///
   /// Runtime: `O(size)`
   ///
-  /// Space: `O(1)`
+  /// Space: `O(size)`
   public func reverse<T>(self : List<T>) : List<T> {
     let rlist = repeatInternal<T>(null, size(self));
 
@@ -3233,12 +3237,14 @@ module {
     self.blockIndex == 1
   };
 
-  /// Unsafe iterator starting from `start`.
+  /// Returns a function that returns the elements of `list` one by one,
+  /// starting at index `start`. Unlike an iterator it returns the elements
+  /// themselves, not options: it traps when called past the end of the list.
   ///
   /// Example:
-  /// ```
+  /// ```motoko include=import
   /// let list = List.fromArray<Nat>([1, 2, 3, 4, 5]);
-  /// let reader = list.reader<Nat>(2);
+  /// let reader = list.reader(2);
   /// assert reader() == 3;
   /// assert reader() == 4;
   /// assert reader() == 5;
