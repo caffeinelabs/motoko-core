@@ -504,10 +504,7 @@ module {
   /// Space: `O(size)`
   public func clone<T>(self : List<T>) : List<T> = {
     var blocks = VarArray.tabulate(
-      Nat.min(
-        newIndexBlockLength(Nat.toNat32(if (self.elementIndex == 0) self.blockIndex - 1 else self.blockIndex)),
-        self.blocks.size()
-      ),
+      copyIndexBlockLength(self),
       func(i) = self.blocks[i].clone()
     );
     var blockIndex = self.blockIndex;
@@ -540,10 +537,7 @@ module {
     let endBlock = self.blockIndex;
     let endElement = self.elementIndex;
     let lastBlock = if (endElement == 0) endBlock - 1 : Nat else endBlock;
-    let blocksCount = Nat.min(
-      newIndexBlockLength(lastBlock.toNat32()),
-      self.blocks.size()
-    );
+    let blocksCount = copyIndexBlockLength(self);
     let blocks = VarArray.repeat<[var ?R]>([var], blocksCount);
 
     var i = 1;
@@ -633,10 +627,7 @@ module {
     let endBlock = self.blockIndex;
     let endElement = self.elementIndex;
     let lastBlock = if (endElement == 0) endBlock - 1 : Nat else endBlock;
-    let blocksCount = Nat.min(
-      newIndexBlockLength(lastBlock.toNat32()),
-      self.blocks.size()
-    );
+    let blocksCount = copyIndexBlockLength(self);
     let blocks = VarArray.repeat<[var ?R]>([var], blocksCount);
 
     var index = 0;
@@ -700,10 +691,7 @@ module {
     let endBlock = self.blockIndex;
     let endElement = self.elementIndex;
     let lastBlock = if (endElement == 0) endBlock - 1 : Nat else endBlock;
-    let blocksCount = Nat.min(
-      newIndexBlockLength(lastBlock.toNat32()),
-      self.blocks.size()
-    );
+    let blocksCount = copyIndexBlockLength(self);
     let blocks = VarArray.repeat<[var ?R]>([var], blocksCount);
 
     var i = 1;
@@ -980,6 +968,15 @@ module {
     }
   };
 
+  // Returns the index block length a copy of `list` needs: the ladder
+  // length for its last used data block, capped at the current length so
+  // a copy never carries more spare index slots than the original. Used by
+  // clone, map, mapEntries and mapResult.
+  func copyIndexBlockLength<T>(list : List<T>) : Nat = Nat.min(
+    newIndexBlockLength(Nat.toNat32(if (list.elementIndex == 0) list.blockIndex - 1 else list.blockIndex)),
+    list.blocks.size()
+  );
+
   // If the index block is exactly full then grow it to the next ladder
   // length, otherwise do nothing.
   func growIndexBlockIfNeeded<T>(list : List<T>) {
@@ -1178,7 +1175,7 @@ module {
       }
     ) {
       case (?result) return result;
-      case (_) Prim.trap "List index out of bounds in get"
+      case (_) Prim.trap "List index out of bounds in at"
     }
   };
 
@@ -1408,7 +1405,7 @@ module {
     label l while (i < blockCount) {
       let db = blocks[i];
       let sz = db.size();
-      if (sz == 0) return break l;
+      if (sz == 0) break l;
 
       var j = 0;
       while (j < sz) {
@@ -2763,7 +2760,7 @@ module {
   ///
   /// Space: `O(1)`
   public func forEachInRange<T>(self : List<T>, f : T -> (), fromInclusive : Nat, toExclusive : Nat) {
-    if (not (fromInclusive <= toExclusive and toExclusive <= size(self))) Prim.trap("Invalid range");
+    if (not (fromInclusive <= toExclusive and toExclusive <= size(self))) Prim.trap("List range out of bounds in forEachInRange");
 
     func traverseBlock(block : [var ?T], f : T -> (), from : Nat, to : Nat) {
       var i = from;
@@ -3333,7 +3330,7 @@ module {
           elementIndex += 1;
           return ret
         };
-        case (_) Prim.trap("List.reader(): out of bounds")
+        case (_) Prim.trap("List index out of bounds in reader")
       }
     };
     next
