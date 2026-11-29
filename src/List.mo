@@ -2537,8 +2537,9 @@ module {
     VarArray.tabulate(end - start : Nat, sliceToArrayBase(self, start).next)
   };
 
-  /// Like `forEachEntryRev` but iterates through the list in reverse order,
-  /// from end to beginning.
+  /// Like `forEachEntry` but iterates through the list in reverse order,
+  /// from end to beginning. As in `forEachEntry`, `i` is the index of `x`
+  /// in `list`, so the indices run from `size - 1` down to `0`.
   ///
   /// Example:
   /// ```motoko include=import
@@ -2548,7 +2549,7 @@ module {
   /// let list = List.fromArray<Nat>([1, 2, 3]);
   ///
   /// list.reverseForEachEntry(func(i, x) {
-  ///   // prints each item (i,x) in list
+  ///   // prints each item (i,x) in list, from (2,3) down to (0,1)
   ///   Debug.print(i.toText() # x.toText());
   /// });
   /// ```
@@ -2559,7 +2560,8 @@ module {
   ///
   /// *Runtime and space assumes that `f` runs in O(1) time and space.
   public func reverseForEachEntry<T>(self : List<T>, f : (Nat, T) -> ()) {
-    var index = 0;
+    // the index of the element visited next, counting down
+    var index = size(self);
 
     let blocks = self.blocks;
     let blockIndex = self.blockIndex;
@@ -2574,11 +2576,11 @@ module {
       var j = if (i == blockIndex) elementIndex else sz;
       while (j > 0) {
         j -= 1;
+        index -= 1;
         switch (db[j]) {
           case (?x) f(index, x);
           case null Prim.trap INTERNAL_ERROR
-        };
-        index += 1
+        }
       };
       i -= 1
     }
