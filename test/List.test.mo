@@ -2004,6 +2004,24 @@ func testAppendToItself(n : Nat) : Bool {
   true
 };
 
+func testIteratorsAfterEnd(n : Nat) : Bool {
+  // an exhausted iterator keeps returning null
+  let vec = List.tabulate<Nat>(n, func i = i);
+  let values = vec.values();
+  let reverseValues = vec.reverseValues();
+  let enumerate = vec.enumerate();
+  let reverseEnumerate = vec.reverseEnumerate();
+  for (_ in values) {};
+  for (_ in reverseValues) {};
+  for (_ in enumerate) {};
+  for (_ in reverseEnumerate) {};
+  for (_ in Nat.range(0, 3)) {
+    if (values.next() != null or reverseValues.next() != null) return false;
+    if (enumerate.next() != null or reverseEnumerate.next() != null) return false
+  };
+  true
+};
+
 func runAllTests() {
   runTest("testNew", testNew);
   runTest("testInit", testInit);
@@ -2055,7 +2073,8 @@ func runAllTests() {
   runTest("testMax", testMax);
   runTest("testReader", testReader);
   runTest("testReverseForEachEntry", testReverseForEachEntry);
-  runTest("testAppendToItself", testAppendToItself)
+  runTest("testAppendToItself", testAppendToItself);
+  runTest("testIteratorsAfterEnd", testIteratorsAfterEnd)
 };
 
 // Run all tests

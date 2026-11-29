@@ -1814,8 +1814,10 @@ module {
         if (blockIndex >= blocks) return null;
         db := self.blocks[blockIndex];
         dbSize := db.size();
-        if (dbSize == 0) return null;
-        elementIndex := 0
+        // reset before a possible return, so that later calls keep
+        // returning null instead of reading past the empty block
+        elementIndex := 0;
+        if (dbSize == 0) return null
       };
       switch (db[elementIndex]) {
         case (?x) {
@@ -1862,8 +1864,10 @@ module {
         if (blockIndex >= blocks) return null;
         db := self.blocks[blockIndex];
         size := db.size();
-        if (size == 0) return null;
-        elementIndex := 0
+        // reset before a possible return, so that later calls keep
+        // returning null instead of reading past the empty block
+        elementIndex := 0;
+        if (size == 0) return null
       };
       switch (db[elementIndex]) {
         case (?x) {
@@ -1910,8 +1914,10 @@ module {
       if (elementIndex != 0) {
         elementIndex -= 1
       } else {
+        // the first data block is exhausted: stay there, so that later
+        // calls keep returning null instead of underflowing blockIndex
+        if (blockIndex <= 1) return null;
         blockIndex -= 1;
-        if (blockIndex == 0) return null;
         db := self.blocks[blockIndex];
         elementIndex := db.size() - 1
       };
@@ -1953,8 +1959,10 @@ module {
       if (elementIndex != 0) {
         elementIndex -= 1
       } else {
+        // the first data block is exhausted: stay there, so that later
+        // calls keep returning null instead of underflowing blockIndex
+        if (blockIndex <= 1) return null;
         blockIndex -= 1;
-        if (blockIndex == 0) return null;
         db := self.blocks[blockIndex];
         elementIndex := db.size() - 1
       };
