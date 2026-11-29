@@ -506,6 +506,10 @@ module {
   /// Creates a new list by applying the provided function to each element in the input list.
   /// The resulting list has the same size as the input list.
   ///
+  /// The elements mapped are those `list` has when `map` is called:
+  /// elements that `f` adds to `list` are not mapped, and `map` traps with
+  /// "List shrunk during map" if `f` removes elements from `list`.
+  ///
   /// Example:
   /// ```motoko include=import
   /// import Nat "mo:core/Nat";
@@ -517,24 +521,31 @@ module {
   ///
   /// Runtime: `O(size)`
   public func map<T, R>(self : List<T>, f : T -> R) : List<R> {
+    // The elements are those of `self` when map is called: the end
+    // position is read once, so elements that `f` adds to `self` are not
+    // mapped, and the result is always a valid List.
+    let endBlock = self.blockIndex;
+    let endElement = self.elementIndex;
+    let lastBlock = if (endElement == 0) endBlock - 1 : Nat else endBlock;
     let blocksCount = Nat.min(
-      newIndexBlockLength(Nat.toNat32(if (self.elementIndex == 0) self.blockIndex - 1 else self.blockIndex)),
+      newIndexBlockLength(lastBlock.toNat32()),
       self.blocks.size()
     );
     let blocks = VarArray.repeat<[var ?R]>([var], blocksCount);
 
     var i = 1;
-    label l while (i < blocksCount) {
+    while (i <= lastBlock) {
       let oldBlock = self.blocks[i];
-      let blockSize = oldBlock.size();
-      let newBlock = VarArray.repeat<?R>(null, blockSize);
+      let newBlock = VarArray.repeat<?R>(null, oldBlock.size());
       blocks[i] := newBlock;
+      let stop = if (i == endBlock) endElement else oldBlock.size();
       var j = 0;
 
-      while (j < blockSize) {
+      while (j < stop) {
         switch (oldBlock[j]) {
           case (?item) newBlock[j] := ?f(item);
-          case null break l
+          // `f` removed elements from `self`
+          case null Prim.trap "List shrunk during map"
         };
         j += 1
       };
@@ -543,8 +554,8 @@ module {
 
     {
       var blocks = blocks;
-      var blockIndex = self.blockIndex;
-      var elementIndex = self.elementIndex
+      var blockIndex = endBlock;
+      var elementIndex = endElement
     }
   };
 
@@ -588,7 +599,8 @@ module {
   };
 
   /// Creates a new list by applying `f` to each element in `list` and its index.
-  /// Retains original ordering of elements.
+  /// Retains original ordering of elements. As in `map`, the elements
+  /// mapped are those `list` has when `mapEntries` is called.
   ///
   /// ```motoko include=import
   /// import Nat "mo:core/Nat";
@@ -604,23 +616,31 @@ module {
   ///
   /// *Runtime and space assumes that `f` runs in O(1) time and space.
   public func mapEntries<T, R>(self : List<T>, f : (T, Nat) -> R) : List<R> {
-    let blocks = VarArray.repeat<[var ?R]>([var], self.blocks.size());
-    let blocksCount = self.blocks.size();
+    // the elements of `self` when mapEntries is called, see map
+    let endBlock = self.blockIndex;
+    let endElement = self.elementIndex;
+    let lastBlock = if (endElement == 0) endBlock - 1 : Nat else endBlock;
+    let blocksCount = Nat.min(
+      newIndexBlockLength(lastBlock.toNat32()),
+      self.blocks.size()
+    );
+    let blocks = VarArray.repeat<[var ?R]>([var], blocksCount);
 
     var index = 0;
 
     var i = 1;
-    label l while (i < blocksCount) {
+    while (i <= lastBlock) {
       let oldBlock = self.blocks[i];
-      let blockSize = oldBlock.size();
-      let newBlock = VarArray.repeat<?R>(null, blockSize);
+      let newBlock = VarArray.repeat<?R>(null, oldBlock.size());
       blocks[i] := newBlock;
+      let stop = if (i == endBlock) endElement else oldBlock.size();
       var j = 0;
 
-      while (j < blockSize) {
+      while (j < stop) {
         switch (oldBlock[j]) {
           case (?item) newBlock[j] := ?f(item, index);
-          case null break l
+          // `f` removed elements from `self`
+          case null Prim.trap "List shrunk during mapEntries"
         };
         j += 1;
         index += 1
@@ -630,14 +650,15 @@ module {
 
     {
       var blocks = blocks;
-      var blockIndex = self.blockIndex;
-      var elementIndex = self.elementIndex
+      var blockIndex = endBlock;
+      var elementIndex = endElement
     }
   };
 
   /// Creates a new list by applying `f` to each element in `list`.
   /// If any invocation of `f` produces an `#err`, returns an `#err`. Otherwise
-  /// returns an `#ok` containing the new list.
+  /// returns an `#ok` containing the new list. As in `map`, the elements
+  /// mapped are those `list` has when `mapResult` is called.
   ///
   /// ```motoko include=import
   /// import Result "mo:core/Result";
@@ -662,37 +683,39 @@ module {
   public func mapResult<T, R, E>(self : List<T>, f : T -> Types.Result<R, E>) : Types.Result<List<R>, E> {
     var error : ?E = null;
 
-    let blocks = VarArray.repeat<[var ?R]>([var], self.blocks.size());
-    let blocksCount = self.blocks.size();
+    // the elements of `self` when mapResult is called, see map
+    let endBlock = self.blockIndex;
+    let endElement = self.elementIndex;
+    let lastBlock = if (endElement == 0) endBlock - 1 : Nat else endBlock;
+    let blocksCount = Nat.min(
+      newIndexBlockLength(lastBlock.toNat32()),
+      self.blocks.size()
+    );
+    let blocks = VarArray.repeat<[var ?R]>([var], blocksCount);
 
     var i = 1;
-    while (i < blocksCount) {
+    while (i <= lastBlock) {
       let oldBlock = self.blocks[i];
-      let blockSize = oldBlock.size();
-      let newBlock = VarArray.repeat<?R>(null, blockSize);
+      let newBlock = VarArray.repeat<?R>(null, oldBlock.size());
       blocks[i] := newBlock;
+      let stop = if (i == endBlock) endElement else oldBlock.size();
       var j = 0;
 
-      while (j < blockSize) {
+      while (j < stop) {
         switch (oldBlock[j]) {
           case (?item) newBlock[j] := switch (f(item)) {
             case (#ok x) ?x;
             case (#err e) switch (error) {
               case (null) {
+                // only the first error is kept
                 error := ?e;
                 null
               };
               case (?_) null
             }
           };
-          case null return switch (error) {
-            case (null) return #ok {
-              var blocks = blocks;
-              var blockIndex = self.blockIndex;
-              var elementIndex = self.elementIndex
-            };
-            case (?e) return #err e
-          }
+          // `f` removed elements from `self`
+          case null Prim.trap "List shrunk during mapResult"
         };
         j += 1
       };
@@ -700,12 +723,12 @@ module {
     };
 
     switch (error) {
-      case (null) return #ok {
+      case (null) #ok {
         var blocks = blocks;
-        var blockIndex = self.blockIndex;
-        var elementIndex = self.elementIndex
+        var blockIndex = endBlock;
+        var elementIndex = endElement
       };
-      case (?e) return #err e
+      case (?e) #err e
     }
   };
 

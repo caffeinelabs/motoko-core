@@ -2049,6 +2049,70 @@ func testReverseIterShrinking(n : Nat) : Bool {
   true
 };
 
+func testMapEntriesIndexBlock(n : Nat) : Bool {
+  // shrink with removeLast so the source keeps spare index block capacity
+  for (m in Nat.range(0, n + 1)) {
+    let vec = List.tabulate<Nat>(n, func i = i);
+    while (vec.size() > m) ignore vec.removeLast();
+    // read the lengths before assertValid, which adds and removes an
+    // element and so can grow the index block
+    let expectedLength = vec.clone().blocks.size();
+
+    let entries = vec.mapEntries<Nat, Nat>(func(x, i) = x + i);
+    let results = switch (vec.mapResult<Nat, Nat, Text>(func x = #ok(x + 1))) {
+      case (#ok r) r;
+      case (#err _) return false
+    };
+    if (entries.blocks.size() > expectedLength or results.blocks.size() > expectedLength) {
+      Debug.print(
+        "copy index block too long for m = " # m.toText() # ": clone " # expectedLength.toText() # ", mapEntries " # entries.blocks.size().toText() # ", mapResult " # results.blocks.size().toText()
+      );
+      return false
+    };
+    assertValid(entries);
+    assertValid(results);
+    if (not entries.equal(List.tabulate<Nat>(m, func i = 2 * i), Nat.equal)) return false;
+    if (not results.equal(List.tabulate<Nat>(m, func i = i + 1), Nat.equal)) return false
+  };
+  true
+};
+
+func testMapWhileAppending(n : Nat) : Bool {
+  // `f` appends to the source: only the original elements are mapped, and
+  // the result is a valid List
+  let expected = Array.tabulate(n, func i = 2 * i);
+
+  let a = List.tabulate<Nat>(n, func i = i);
+  let mapped = a.map<Nat, Nat>(func x { a.add(x); 2 * x });
+  assertValid(mapped);
+  if (mapped.toArray() != expected) {
+    Debug.print("map while appending: " # debug_show (mapped.toArray()));
+    return false
+  };
+
+  let b = List.tabulate<Nat>(n, func i = i);
+  let entries = b.mapEntries<Nat, Nat>(func(x, i) { b.add(x); x + i });
+  assertValid(entries);
+  if (entries.toArray() != expected) {
+    Debug.print("mapEntries while appending: " # debug_show (entries.toArray()));
+    return false
+  };
+
+  let c = List.tabulate<Nat>(n, func i = i);
+  let results = switch (c.mapResult<Nat, Nat, ()>(func x { c.add(x); #ok(2 * x) })) {
+    case (#ok r) r;
+    case (#err _) return false
+  };
+  assertValid(results);
+  if (results.toArray() != expected) {
+    Debug.print("mapResult while appending: " # debug_show (results.toArray()));
+    return false
+  };
+
+  // the sources got every element appended once
+  a.size() == 2 * n and b.size() == 2 * n and c.size() == 2 * n
+};
+
 func runAllTests() {
   runTest("testNew", testNew);
   runTest("testInit", testInit);
@@ -2102,7 +2166,9 @@ func runAllTests() {
   runTest("testReverseForEachEntry", testReverseForEachEntry);
   runTest("testAppendToItself", testAppendToItself);
   runTest("testIteratorsAfterEnd", testIteratorsAfterEnd);
-  runTest("testReverseIterShrinking", testReverseIterShrinking)
+  runTest("testReverseIterShrinking", testReverseIterShrinking);
+  runTest("testMapEntriesIndexBlock", testMapEntriesIndexBlock);
+  runTest("testMapWhileAppending", testMapWhileAppending)
 };
 
 // Run all tests
