@@ -50,6 +50,8 @@ module {
 
   let INTERNAL_ERROR = "List: internal error";
 
+  let REVERSE_SHRUNK = "List shrunk during reverse iteration";
+
   /// Creates a new empty List for elements of type T.
   ///
   /// Example:
@@ -504,6 +506,10 @@ module {
   /// Creates a new list by applying the provided function to each element in the input list.
   /// The resulting list has the same size as the input list.
   ///
+  /// The elements mapped are those `list` has when `map` is called:
+  /// elements that `f` adds to `list` are not mapped, and `map` traps with
+  /// "List shrunk during map" if `f` removes elements from `list`.
+  ///
   /// Example:
   /// ```motoko include=import
   /// import Nat "mo:core/Nat";
@@ -515,24 +521,31 @@ module {
   ///
   /// Runtime: `O(size)`
   public func map<T, R>(self : List<T>, f : T -> R) : List<R> {
+    // The elements are those of `self` when map is called: the end
+    // position is read once, so elements that `f` adds to `self` are not
+    // mapped, and the result is always a valid List.
+    let endBlock = self.blockIndex;
+    let endElement = self.elementIndex;
+    let lastBlock = if (endElement == 0) endBlock - 1 : Nat else endBlock;
     let blocksCount = Nat.min(
-      newIndexBlockLength(Nat.toNat32(if (self.elementIndex == 0) self.blockIndex - 1 else self.blockIndex)),
+      newIndexBlockLength(lastBlock.toNat32()),
       self.blocks.size()
     );
     let blocks = VarArray.repeat<[var ?R]>([var], blocksCount);
 
     var i = 1;
-    label l while (i < blocksCount) {
+    while (i <= lastBlock) {
       let oldBlock = self.blocks[i];
-      let blockSize = oldBlock.size();
-      let newBlock = VarArray.repeat<?R>(null, blockSize);
+      let newBlock = VarArray.repeat<?R>(null, oldBlock.size());
       blocks[i] := newBlock;
+      let stop = if (i == endBlock) endElement else oldBlock.size();
       var j = 0;
 
-      while (j < blockSize) {
+      while (j < stop) {
         switch (oldBlock[j]) {
           case (?item) newBlock[j] := ?f(item);
-          case null break l
+          // `f` removed elements from `self`
+          case null Prim.trap "List shrunk during map"
         };
         j += 1
       };
@@ -541,8 +554,8 @@ module {
 
     {
       var blocks = blocks;
-      var blockIndex = self.blockIndex;
-      var elementIndex = self.elementIndex
+      var blockIndex = endBlock;
+      var elementIndex = endElement
     }
   };
 
@@ -586,7 +599,8 @@ module {
   };
 
   /// Creates a new list by applying `f` to each element in `list` and its index.
-  /// Retains original ordering of elements.
+  /// Retains original ordering of elements. As in `map`, the elements
+  /// mapped are those `list` has when `mapEntries` is called.
   ///
   /// ```motoko include=import
   /// import Nat "mo:core/Nat";
@@ -602,23 +616,31 @@ module {
   ///
   /// *Runtime and space assumes that `f` runs in O(1) time and space.
   public func mapEntries<T, R>(self : List<T>, f : (T, Nat) -> R) : List<R> {
-    let blocks = VarArray.repeat<[var ?R]>([var], self.blocks.size());
-    let blocksCount = self.blocks.size();
+    // the elements of `self` when mapEntries is called, see map
+    let endBlock = self.blockIndex;
+    let endElement = self.elementIndex;
+    let lastBlock = if (endElement == 0) endBlock - 1 : Nat else endBlock;
+    let blocksCount = Nat.min(
+      newIndexBlockLength(lastBlock.toNat32()),
+      self.blocks.size()
+    );
+    let blocks = VarArray.repeat<[var ?R]>([var], blocksCount);
 
     var index = 0;
 
     var i = 1;
-    label l while (i < blocksCount) {
+    while (i <= lastBlock) {
       let oldBlock = self.blocks[i];
-      let blockSize = oldBlock.size();
-      let newBlock = VarArray.repeat<?R>(null, blockSize);
+      let newBlock = VarArray.repeat<?R>(null, oldBlock.size());
       blocks[i] := newBlock;
+      let stop = if (i == endBlock) endElement else oldBlock.size();
       var j = 0;
 
-      while (j < blockSize) {
+      while (j < stop) {
         switch (oldBlock[j]) {
           case (?item) newBlock[j] := ?f(item, index);
-          case null break l
+          // `f` removed elements from `self`
+          case null Prim.trap "List shrunk during mapEntries"
         };
         j += 1;
         index += 1
@@ -628,14 +650,15 @@ module {
 
     {
       var blocks = blocks;
-      var blockIndex = self.blockIndex;
-      var elementIndex = self.elementIndex
+      var blockIndex = endBlock;
+      var elementIndex = endElement
     }
   };
 
   /// Creates a new list by applying `f` to each element in `list`.
   /// If any invocation of `f` produces an `#err`, returns an `#err`. Otherwise
-  /// returns an `#ok` containing the new list.
+  /// returns an `#ok` containing the new list. As in `map`, the elements
+  /// mapped are those `list` has when `mapResult` is called.
   ///
   /// ```motoko include=import
   /// import Result "mo:core/Result";
@@ -660,37 +683,39 @@ module {
   public func mapResult<T, R, E>(self : List<T>, f : T -> Types.Result<R, E>) : Types.Result<List<R>, E> {
     var error : ?E = null;
 
-    let blocks = VarArray.repeat<[var ?R]>([var], self.blocks.size());
-    let blocksCount = self.blocks.size();
+    // the elements of `self` when mapResult is called, see map
+    let endBlock = self.blockIndex;
+    let endElement = self.elementIndex;
+    let lastBlock = if (endElement == 0) endBlock - 1 : Nat else endBlock;
+    let blocksCount = Nat.min(
+      newIndexBlockLength(lastBlock.toNat32()),
+      self.blocks.size()
+    );
+    let blocks = VarArray.repeat<[var ?R]>([var], blocksCount);
 
     var i = 1;
-    while (i < blocksCount) {
+    while (i <= lastBlock) {
       let oldBlock = self.blocks[i];
-      let blockSize = oldBlock.size();
-      let newBlock = VarArray.repeat<?R>(null, blockSize);
+      let newBlock = VarArray.repeat<?R>(null, oldBlock.size());
       blocks[i] := newBlock;
+      let stop = if (i == endBlock) endElement else oldBlock.size();
       var j = 0;
 
-      while (j < blockSize) {
+      while (j < stop) {
         switch (oldBlock[j]) {
           case (?item) newBlock[j] := switch (f(item)) {
             case (#ok x) ?x;
             case (#err e) switch (error) {
               case (null) {
+                // only the first error is kept
                 error := ?e;
                 null
               };
               case (?_) null
             }
           };
-          case null return switch (error) {
-            case (null) return #ok {
-              var blocks = blocks;
-              var blockIndex = self.blockIndex;
-              var elementIndex = self.elementIndex
-            };
-            case (?e) return #err e
-          }
+          // `f` removed elements from `self`
+          case null Prim.trap "List shrunk during mapResult"
         };
         j += 1
       };
@@ -698,12 +723,12 @@ module {
     };
 
     switch (error) {
-      case (null) return #ok {
+      case (null) #ok {
         var blocks = blocks;
-        var blockIndex = self.blockIndex;
-        var elementIndex = self.elementIndex
+        var blockIndex = endBlock;
+        var elementIndex = endElement
       };
-      case (?e) return #err e
+      case (?e) #err e
     }
   };
 
@@ -1814,8 +1839,10 @@ module {
         if (blockIndex >= blocks) return null;
         db := self.blocks[blockIndex];
         dbSize := db.size();
-        if (dbSize == 0) return null;
-        elementIndex := 0
+        // reset before a possible return, so that later calls keep
+        // returning null instead of reading past the empty block
+        elementIndex := 0;
+        if (dbSize == 0) return null
       };
       switch (db[elementIndex]) {
         case (?x) {
@@ -1862,8 +1889,10 @@ module {
         if (blockIndex >= blocks) return null;
         db := self.blocks[blockIndex];
         size := db.size();
-        if (size == 0) return null;
-        elementIndex := 0
+        // reset before a possible return, so that later calls keep
+        // returning null instead of reading past the empty block
+        elementIndex := 0;
+        if (size == 0) return null
       };
       switch (db[elementIndex]) {
         case (?x) {
@@ -1897,6 +1926,9 @@ module {
   /// Note: This does not create a snapshot. If the returned iterator is not consumed at once,
   /// and instead the consumption of the iterator is interleaved with other operations on the
   /// List, then this may lead to unexpected results.
+  /// In particular, the iterator traps with "List shrunk during reverse
+  /// iteration" when it reaches an element that was removed after it was
+  /// created.
   ///
   /// Runtime: `O(1)`
   public func reverseValues<T>(self : List<T>) : Types.Iter<T> = object {
@@ -1910,13 +1942,23 @@ module {
       if (elementIndex != 0) {
         elementIndex -= 1
       } else {
+        // the first data block is exhausted: stay there, so that later
+        // calls keep returning null instead of underflowing blockIndex
+        if (blockIndex <= 1) return null;
         blockIndex -= 1;
-        if (blockIndex == 0) return null;
-        db := self.blocks[blockIndex];
+        let blocks = self.blocks;
+        // the List shrank below the iterator
+        if (blockIndex >= blocks.size() or blocks[blockIndex].size() == 0) Prim.trap REVERSE_SHRUNK;
+        db := blocks[blockIndex];
         elementIndex := db.size() - 1
       };
 
-      db[elementIndex]
+      let slot = db[elementIndex];
+      switch (slot) {
+        case (?_) slot;
+        // a removed element: the List shrank since the iterator was created
+        case null Prim.trap REVERSE_SHRUNK
+      }
     }
   };
 
@@ -1937,6 +1979,9 @@ module {
   /// Note: This does not create a snapshot. If the returned iterator is not consumed at once,
   /// and instead the consumption of the iterator is interleaved with other operations on the
   /// List, then this may lead to unexpected results.
+  /// In particular, the iterator traps with "List shrunk during reverse
+  /// iteration" when it reaches an element that was removed after it was
+  /// created.
   ///
   /// Runtime: `O(1)`
   ///
@@ -1953,9 +1998,14 @@ module {
       if (elementIndex != 0) {
         elementIndex -= 1
       } else {
+        // the first data block is exhausted: stay there, so that later
+        // calls keep returning null instead of underflowing blockIndex
+        if (blockIndex <= 1) return null;
         blockIndex -= 1;
-        if (blockIndex == 0) return null;
-        db := self.blocks[blockIndex];
+        let blocks = self.blocks;
+        // the List shrank below the iterator
+        if (blockIndex >= blocks.size() or blocks[blockIndex].size() == 0) Prim.trap REVERSE_SHRUNK;
+        db := blocks[blockIndex];
         elementIndex := db.size() - 1
       };
       switch (db[elementIndex]) {
@@ -1963,7 +2013,8 @@ module {
           i -= 1;
           return ?(i, x)
         };
-        case (_) Prim.trap INTERNAL_ERROR
+        // a removed element: the List shrank since the iterator was created
+        case (_) Prim.trap REVERSE_SHRUNK
       }
     }
   };
@@ -2032,7 +2083,9 @@ module {
     fromIter(self)
   };
 
-  /// Appends all elements from `added` to the end of `list`.
+  /// Appends all elements from `added` to the end of `list`. `added` may be
+  /// `list` itself.
+  ///
   /// Example:
   /// ```motoko include=import
   /// let list = List.fromArray<Nat>([1, 2]);
@@ -2045,8 +2098,13 @@ module {
   ///
   /// Space: `O(size(added))`
   public func append<T>(self : List<T>, added : List<T>) {
-    reserve(self, size(added));
+    let count = size(added);
+    reserve(self, count);
 
+    // Copy exactly `count` elements: when `added` is `self`, the copies
+    // written at the end must not be read again. The blocks are read after
+    // reserve, which may have replaced the index block.
+    var remaining = count;
     let blocks = added.blocks;
     let blockCount = blocks.size();
 
@@ -2058,10 +2116,12 @@ module {
 
       var j = 0;
       while (j < sz) {
+        if (remaining == 0) return;
         switch (db[j]) {
           case (?x) addUnsafe(self, x);
           case null return
         };
+        remaining -= 1;
         j += 1
       };
       i += 1
@@ -2537,8 +2597,9 @@ module {
     VarArray.tabulate(end - start : Nat, sliceToArrayBase(self, start).next)
   };
 
-  /// Like `forEachEntryRev` but iterates through the list in reverse order,
-  /// from end to beginning.
+  /// Like `forEachEntry` but iterates through the list in reverse order,
+  /// from end to beginning. As in `forEachEntry`, `i` is the index of `x`
+  /// in `list`, so the indices run from `size - 1` down to `0`.
   ///
   /// Example:
   /// ```motoko include=import
@@ -2548,7 +2609,7 @@ module {
   /// let list = List.fromArray<Nat>([1, 2, 3]);
   ///
   /// list.reverseForEachEntry(func(i, x) {
-  ///   // prints each item (i,x) in list
+  ///   // prints each item (i,x) in list, from (2,3) down to (0,1)
   ///   Debug.print(i.toText() # x.toText());
   /// });
   /// ```
@@ -2559,7 +2620,8 @@ module {
   ///
   /// *Runtime and space assumes that `f` runs in O(1) time and space.
   public func reverseForEachEntry<T>(self : List<T>, f : (Nat, T) -> ()) {
-    var index = 0;
+    // the index of the element visited next, counting down
+    var index = size(self);
 
     let blocks = self.blocks;
     let blockIndex = self.blockIndex;
@@ -2574,11 +2636,11 @@ module {
       var j = if (i == blockIndex) elementIndex else sz;
       while (j > 0) {
         j -= 1;
+        index -= 1;
         switch (db[j]) {
           case (?x) f(index, x);
           case null Prim.trap INTERNAL_ERROR
-        };
-        index += 1
+        }
       };
       i -= 1
     }

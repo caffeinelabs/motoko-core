@@ -1,6 +1,6 @@
 [package]
 name = "core"
-version = "2.6.2"
+version = "2.7.1"
 description = "The Motoko standard library"
 repository = "https://github.com/caffeinelabs/motoko-core"
 keywords = [ "core", "base", "data-structure", "stable-memory", "persistent" ]
@@ -9,7 +9,7 @@ license = "Apache-2.0"
 [dev-dependencies]
 test = "2.1.2"
 bench = "2.0.1"
-matchers = "2.1.0"
+matchers = "2.1.1"
 bench-helper = "0.0.3"
 
 [requirements]

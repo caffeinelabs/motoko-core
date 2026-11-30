@@ -1974,6 +1974,145 @@ func testReader(n : Nat) : Bool {
 };
 
 // Run all tests
+func testReverseForEachEntry(n : Nat) : Bool {
+  // the same (index, value) pairs as reverseEnumerate, in the same order
+  let vec = List.tabulate<Nat>(n, func i = 2 * i);
+  let visited = List.empty<(Nat, Nat)>();
+  vec.reverseForEachEntry(func(i, x) = visited.add((i, x)));
+  let expected = Array.tabulate(n, func k = (n - 1 - k : Nat, 2 * (n - 1 - k : Nat)));
+  if (visited.toArray() != expected or vec.reverseEnumerate().toArray() != expected) {
+    Debug.print("reverseForEachEntry: expected " # debug_show (expected) # ", got " # debug_show (visited.toArray()));
+    return false
+  };
+  true
+};
+
+func testAppendToItself(n : Nat) : Bool {
+  // a list built directly, and one with a spare data block left by removeLast
+  let direct = List.tabulate<Nat>(n, func i = i);
+  let shrunk = List.tabulate<Nat>(n + 3, func i = i);
+  for (_ in Nat.range(0, 3)) ignore shrunk.removeLast();
+  let expected = Array.tabulate(2 * n, func i = i % n);
+  for (list in [direct, shrunk].values()) {
+    list.append(list);
+    assertValid(list);
+    if (list.toArray() != expected) {
+      Debug.print("append to itself: expected " # debug_show (expected) # ", got " # debug_show (list.toArray()));
+      return false
+    }
+  };
+  true
+};
+
+func testIteratorsAfterEnd(n : Nat) : Bool {
+  // an exhausted iterator keeps returning null
+  let vec = List.tabulate<Nat>(n, func i = i);
+  let values = vec.values();
+  let reverseValues = vec.reverseValues();
+  let enumerate = vec.enumerate();
+  let reverseEnumerate = vec.reverseEnumerate();
+  for (_ in values) {};
+  for (_ in reverseValues) {};
+  for (_ in enumerate) {};
+  for (_ in reverseEnumerate) {};
+  for (_ in Nat.range(0, 3)) {
+    if (values.next() != null or reverseValues.next() != null) return false;
+    if (enumerate.next() != null or reverseEnumerate.next() != null) return false
+  };
+  true
+};
+
+func testReverseIterShrinking(n : Nat) : Bool {
+  // Removing the element just visited keeps a reverse iteration going.
+  // Removing more, which includes the element the iterator visits next,
+  // makes it trap with "List shrunk during reverse iteration"; a test in
+  // this file cannot catch a trap, so that case is not exercised here.
+  let a = List.tabulate<Nat>(n, func i = i);
+  var countA = 0;
+  for (_ in a.reverseValues()) {
+    countA += 1;
+    ignore a.removeLast()
+  };
+
+  let b = List.tabulate<Nat>(n, func i = i);
+  var countB = 0;
+  for ((i, x) in b.reverseEnumerate()) {
+    if (i != x) return false;
+    countB += 1;
+    ignore b.removeLast()
+  };
+
+  if (countA != n or countB != n or not a.isEmpty() or not b.isEmpty()) {
+    Debug.print("reverse iteration while removing: " # countA.toText() # ", " # countB.toText() # ", expected " # n.toText());
+    return false
+  };
+  true
+};
+
+func testMapEntriesIndexBlock(n : Nat) : Bool {
+  // shrink with removeLast so the source keeps spare index block capacity
+  for (m in Nat.range(0, n + 1)) {
+    let vec = List.tabulate<Nat>(n, func i = i);
+    while (vec.size() > m) ignore vec.removeLast();
+    // read the lengths before assertValid, which adds and removes an
+    // element and so can grow the index block
+    let expectedLength = vec.clone().blocks.size();
+
+    let entries = vec.mapEntries<Nat, Nat>(func(x, i) = x + i);
+    let results = switch (vec.mapResult<Nat, Nat, Text>(func x = #ok(x + 1))) {
+      case (#ok r) r;
+      case (#err _) return false
+    };
+    if (entries.blocks.size() > expectedLength or results.blocks.size() > expectedLength) {
+      Debug.print(
+        "copy index block too long for m = " # m.toText() # ": clone " # expectedLength.toText() # ", mapEntries " # entries.blocks.size().toText() # ", mapResult " # results.blocks.size().toText()
+      );
+      return false
+    };
+    assertValid(entries);
+    assertValid(results);
+    if (not entries.equal(List.tabulate<Nat>(m, func i = 2 * i), Nat.equal)) return false;
+    if (not results.equal(List.tabulate<Nat>(m, func i = i + 1), Nat.equal)) return false
+  };
+  true
+};
+
+func testMapWhileAppending(n : Nat) : Bool {
+  // `f` appends to the source: only the original elements are mapped, and
+  // the result is a valid List
+  let expected = Array.tabulate(n, func i = 2 * i);
+
+  let a = List.tabulate<Nat>(n, func i = i);
+  let mapped = a.map<Nat, Nat>(func x { a.add(x); 2 * x });
+  assertValid(mapped);
+  if (mapped.toArray() != expected) {
+    Debug.print("map while appending: " # debug_show (mapped.toArray()));
+    return false
+  };
+
+  let b = List.tabulate<Nat>(n, func i = i);
+  let entries = b.mapEntries<Nat, Nat>(func(x, i) { b.add(x); x + i });
+  assertValid(entries);
+  if (entries.toArray() != expected) {
+    Debug.print("mapEntries while appending: " # debug_show (entries.toArray()));
+    return false
+  };
+
+  let c = List.tabulate<Nat>(n, func i = i);
+  let results = switch (c.mapResult<Nat, Nat, ()>(func x { c.add(x); #ok(2 * x) })) {
+    case (#ok r) r;
+    case (#err _) return false
+  };
+  assertValid(results);
+  if (results.toArray() != expected) {
+    Debug.print("mapResult while appending: " # debug_show (results.toArray()));
+    return false
+  };
+
+  // the sources got every element appended once
+  a.size() == 2 * n and b.size() == 2 * n and c.size() == 2 * n
+};
+
 func runAllTests() {
   runTest("testNew", testNew);
   runTest("testInit", testInit);
@@ -2023,7 +2162,13 @@ func runAllTests() {
   runTest("testPrevIndexOf", testPrevIndexOf);
   runTest("testMin", testMin);
   runTest("testMax", testMax);
-  runTest("testReader", testReader)
+  runTest("testReader", testReader);
+  runTest("testReverseForEachEntry", testReverseForEachEntry);
+  runTest("testAppendToItself", testAppendToItself);
+  runTest("testIteratorsAfterEnd", testIteratorsAfterEnd);
+  runTest("testReverseIterShrinking", testReverseIterShrinking);
+  runTest("testMapEntriesIndexBlock", testMapEntriesIndexBlock);
+  runTest("testMapWhileAppending", testMapWhileAppending)
 };
 
 // Run all tests
