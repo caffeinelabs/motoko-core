@@ -338,8 +338,10 @@ module {
       self.blocks
     } else self.blocks;
 
+    // newBlocks can be shorter than newBlocksCount: List.empty() and clear()
+    // leave an index block of length 1
     var i = if (elementIndex == 0) blockIndex else blockIndex + 1;
-    while (i < newBlocksCount) {
+    while (i < newBlocks.size()) {
       newBlocks[i] := [var];
       i += 1
     };
