@@ -108,7 +108,7 @@ func locateReadable(index : Nat) : (Nat, Nat) {
 };
 
 // Verbatim copy of the private locate in src/List.mo. KEEP IN SYNC WITH
-// src/List.mo.
+// src/List.mo, where at, get and put inline the same arithmetic.
 func locateOptimal(index : Nat) : (Nat, Nat) {
   let i = index.toNat64();
   let lz = Nat64.bitcountLeadingZero(i);
