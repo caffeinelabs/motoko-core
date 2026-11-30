@@ -1146,10 +1146,11 @@ module {
   // insertion position is returned (see prevIndexOf, truncate,
   // repeat/tabulate/addRepeat).
   func locate(index : Nat) : (Nat, Nat) {
-    // For the derivation of the bit arithmetic see locate_readable64
-    // and locate_optimal64 in test/List.test.mo; the latter is a
-    // verbatim copy of this function and tests its arithmetic across
-    // the full supported range.
+    // For the layout and the derivation of the bit arithmetic see the
+    // implementation notes, locateReadable and locateOptimal in
+    // test/List.internals.test.mo; locateOptimal is a verbatim copy of
+    // this function and tests its arithmetic across the full supported
+    // range.
     let i = index.toNat64();
     let lz = Nat64.bitcountLeadingZero(i);
     let lz2 = lz >> 1;
@@ -1183,6 +1184,11 @@ module {
     //   };
     // for index >= size the block lookup or the null slot check
     // below traps as required.
+    // KEEP IN SYNC with locate: this is a copy of its arithmetic, inlined
+    // because the call costs more. The arithmetic itself is tested through
+    // locateOptimal in test/List.internals.test.mo, a verbatim copy of locate;
+    // lists large enough to exercise this copy at big indices cannot be
+    // built in a test.
     let i = index.toNat64();
     let lz = Nat64.bitcountLeadingZero(i);
     let lz2 = lz >> 1;
@@ -1219,6 +1225,9 @@ module {
     // the equality returns on its first check and allocates nothing, also
     // on 32-bit builds (legacy persistence), where compact Nats are below
     // 2^30 and a comparison with a larger constant would box the index.
+    // Only for an index that is not compact (2^62 or more, on 32-bit
+    // builds 2^30 or more), which is out of range anyway, does i.toNat()
+    // allocate a temporary bignum.
     let i = Nat64.fromIntWrap(index);
     if (i.toNat() != index) return null;
     // inlined version of locate. The two cases are written out in full and
@@ -1228,6 +1237,11 @@ module {
     // index computed by locate always fits a full one. Indices in
     // [size, 2^64) give a block index beyond the index block or an empty
     // data block.
+    // KEEP IN SYNC with locate: this is a copy of its arithmetic, inlined
+    // because the call costs more. The arithmetic itself is tested through
+    // locateOptimal in test/List.internals.test.mo, a verbatim copy of locate;
+    // lists large enough to exercise this copy at big indices cannot be
+    // built in a test.
     let lz = Nat64.bitcountLeadingZero(i);
     let lz2 = lz >> 1;
     let blocks = self.blocks;
@@ -1264,6 +1278,11 @@ module {
     // inlined version of locate.
     // for index >= size the block lookup or the null slot check
     // below traps as required.
+    // KEEP IN SYNC with locate: this is a copy of its arithmetic, inlined
+    // because the call costs more. The arithmetic itself is tested through
+    // locateOptimal in test/List.internals.test.mo, a verbatim copy of locate;
+    // lists large enough to exercise this copy at big indices cannot be
+    // built in a test.
     let i = index.toNat64();
     let lz = Nat64.bitcountLeadingZero(i);
     let lz2 = lz >> 1;
