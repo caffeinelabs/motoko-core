@@ -304,9 +304,9 @@ module {
   /// The List size is in practice limited only by available memory; the
   /// theoretical limit is 2^61 elements.
   ///
-  /// Runtime: `O(count)`
+  /// Amortized Runtime: `O(count)`, Worst Case Runtime: `O(count + sqrt(size))`
   ///
-  /// Space: `O(count)`
+  /// Amortized Space: `O(count)`, Worst Case Space: `O(count + sqrt(size))`
   public func addRepeat<T>(self : List<T>, initValue : T, count : Nat) = addRepeatInternal(self, ?initValue, count);
 
   /// Truncates the list to the specified size.
@@ -2193,9 +2193,10 @@ module {
   /// The List size is in practice limited only by available memory; the
   /// theoretical limit is 2^61 elements.
   ///
-  /// Runtime: `O(n)`, where `n` is the number of elements in `iter`.
+  /// Amortized Runtime: `O(n)`, Worst Case Runtime: `O(n + sqrt(size))`,
+  /// where `n` is the number of elements in `iter`.
   ///
-  /// Space: `O(n)`
+  /// Amortized Space: `O(n)`, Worst Case Space: `O(n + sqrt(size))`
   public func addAll<T>(self : List<T>, iter : Types.Iter<T>) {
     for (element in iter) add(self, element)
   };
@@ -2611,6 +2612,7 @@ module {
   /// Returns a new array containing elements from `list` starting at index `fromInclusive` up to (but not including) index `toExclusive`.
   /// Negative indices are relative to the end of the list. For example, `-1` corresponds to the last element in the list.
   /// If the indices are out of bounds, they are clamped to the list bounds.
+  /// If the first index is greater than the second, the function returns an empty array.
   ///
   /// ```motoko include=import
   /// let list = List.fromArray<Nat>([1, 2, 3, 4, 5]);
@@ -2620,6 +2622,8 @@ module {
   ///
   /// let slice2 = list.sliceToArray(1, -1);
   /// assert slice2 == [2, 3, 4];
+  ///
+  /// assert list.sliceToArray(3, 1) == [];
   /// ```
   ///
   /// Runtime: O(toExclusive - fromInclusive)
@@ -2633,6 +2637,7 @@ module {
   /// Returns a new var array containing elements from `list` starting at index `fromInclusive` up to (but not including) index `toExclusive`.
   /// Negative indices are relative to the end of the list. For example, `-1` corresponds to the last element in the list.
   /// If the indices are out of bounds, they are clamped to the list bounds.
+  /// If the first index is greater than the second, the function returns an empty array.
   ///
   /// ```motoko include=import
   /// import VarArray "mo:core/VarArray";
@@ -2645,6 +2650,8 @@ module {
   ///
   /// let slice2 = list.sliceToVarArray(1, -1);
   /// assert slice2.equal([var 2, 3, 4], Nat.equal);
+  ///
+  /// assert list.sliceToVarArray(3, 1).size() == 0;
   /// ```
   ///
   /// Runtime: O(toExclusive - fromInclusive)
@@ -2747,6 +2754,7 @@ module {
   };
 
   /// Executes the closure over a slice of `list` starting at `fromInclusive` up to (but not including) `toExclusive`.
+  /// Traps if `fromInclusive > toExclusive` or `toExclusive > size(list)`.
   ///
   /// ```motoko include=import
   /// import Debug "mo:core/Debug";
@@ -2760,7 +2768,7 @@ module {
   ///
   /// Space: `O(1)`
   public func forEachInRange<T>(self : List<T>, f : T -> (), fromInclusive : Nat, toExclusive : Nat) {
-    if (not (fromInclusive <= toExclusive and toExclusive <= size(self))) Prim.trap("List range out of bounds in forEachInRange");
+    if (not (fromInclusive <= toExclusive and toExclusive <= size(self))) Prim.trap("List range invalid in forEachInRange");
 
     func traverseBlock(block : [var ?T], f : T -> (), from : Nat, to : Nat) {
       var i = from;
@@ -3294,6 +3302,8 @@ module {
   /// Returns a function that returns the elements of `list` one by one,
   /// starting at index `start`. Unlike an iterator it returns the elements
   /// themselves, not options: it traps when called past the end of the list.
+  /// If `start` is greater than the size of the list, `reader` can also trap
+  /// when it is called.
   ///
   /// Example:
   /// ```motoko include=import
