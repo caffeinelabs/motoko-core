@@ -2688,4 +2688,26 @@ Test.suite(
       }
     )
   }
+);
+
+// removeLast keeps the data block after the last element allocated. fill
+// wrote into it, so elements past the end came back: get returned them,
+// and so did the iterators once the List grew again.
+Test.test(
+  "fill leaves the slots after the last element empty",
+  func() {
+    for (size in [1, 2, 3, 4, 5, 6, 8, 10, 12, 20].values()) {
+      for (removed in [1, 2, 3, 8].values()) {
+        let list = List.tabulate<Nat>(size + removed, func i = i);
+        for (_ in Nat.range(0, removed)) ignore list.removeLast();
+        list.fill(9);
+        assertValid(list);
+        Test.expect.bool(list.get(size) == null).equal(true);
+        list.add(7);
+        assertValid(list);
+        let expected = Array.tabulate(size + 1, func i = if (i < size) 9 else 7);
+        Test.expect.array(list.values().toArray(), Nat.toText, Nat.equal).equal(expected)
+      }
+    }
+  }
 )
