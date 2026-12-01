@@ -152,13 +152,15 @@ module {
     while (i < blockCount) {
       let db = blocks[i];
       let sz = if (i == blockIndex) elementIndex else db.size();
-      if (sz == 0) return;
 
       var j = 0;
       while (j < sz) {
         db[j] := ?value;
         j += 1
       };
+      // a data block after the last element can be allocated already (see
+      // removeLast); its slots must stay null
+      if (i == blockIndex) return;
       i += 1
     }
   };
