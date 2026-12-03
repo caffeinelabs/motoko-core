@@ -152,13 +152,15 @@ module {
     while (i < blockCount) {
       let db = blocks[i];
       let sz = if (i == blockIndex) elementIndex else db.size();
-      if (sz == 0) return;
 
       var j = 0;
       while (j < sz) {
         db[j] := ?value;
         j += 1
       };
+      // a data block after the last element can be allocated already (see
+      // removeLast); its slots must stay null
+      if (i == blockIndex) return;
       i += 1
     }
   };
@@ -338,8 +340,10 @@ module {
       self.blocks
     } else self.blocks;
 
+    // newBlocks can be shorter than newBlocksCount: List.empty() and clear()
+    // leave an index block of length 1
     var i = if (elementIndex == 0) blockIndex else blockIndex + 1;
-    while (i < newBlocksCount) {
+    while (i < newBlocks.size()) {
       newBlocks[i] := [var];
       i += 1
     };
