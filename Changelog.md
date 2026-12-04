@@ -1,11 +1,11 @@
 ## Next
 
 ## 2.7.2
-* Fix `List.truncate` and `List.retain`, which trapped on an empty List, and `List.fill`, which wrote past the end of a List shrunk with `removeLast` (#578).
-* Fix wrong `List` doc comments, and document Runtime and Space for every `List` function. The `at`, `reader`, and `forEachInRange` trap messages now name the function (#577).
-* Fix `List` bugs: `reverseForEachEntry` passed wrong indices, `list.append(list)` trapped, iterators could trap when `next()` was called after the end, and `map`, `mapEntries`, and `mapResult` returned an invalid List when `f` appended to it. Reverse iteration and the map functions now trap with a clear message when the List shrinks while they run (#573).
-* `pure/List.concat`, `take`, `split`, and `filter` return the list itself instead of a copy when the result is the whole list, which saves 40–46% of the instructions in those cases (#569).
-* Speed up `pure/Map` and `pure/Set`: `add` takes 11–14% fewer instructions and `remove` 9–11% fewer, and removing an absent key or re-adding a present element takes 71–78% fewer (#567).
+* Fix `List.truncate` and `List.retain`, which trapped on a List created with `List.empty()` or emptied with `clear()`, and `List.fill`, which wrote past the end of a List shrunk with `removeLast`, so that `get` returned elements past the end (#578).
+* Fix wrong `List` doc comments, and document Runtime and Space for every `List` function. Among them, `sort` returns a new List: it is not in place, as the doc said. The trap messages of `at`, `reader`, and `forEachInRange` change to name the function, for example "List index out of bounds in at" (#577).
+* Fix `List` bugs. `reverseForEachEntry` now passes each element's index, like `forEachEntry`, instead of a counter that started at 0 (wrong since 2.0.0). `list.append(list)` no longer traps, and iterators no longer trap when `next()` is called after the end. `map`, `mapEntries`, and `mapResult` no longer return an invalid List when `f` appends to it. New traps: when the List shrinks while they run, `reverseValues`, which stopped early before, and `reverseEnumerate` trap with "List shrunk during reverse iteration", and the map functions with "List shrunk during map" (#573).
+* `pure/List.concat` with an empty second list, and `take`, `split`, and `filter` when they keep the whole list, return the list itself instead of a copy, which saves 40–46% of the instructions in those cases (#569).
+* Speed up `pure/Map` and `pure/Set`. With moc 2.2.4, `add` takes 11–14% fewer instructions, `remove` 9–11% fewer, and `pure/Set.contains` 7–8% fewer. Removing an absent key or element, or adding an element already in a `pure/Set`, takes 71–78% fewer (#567).
 
 ## 2.7.1
 * Speed up `Int.toText` and `Nat.toText`, by up to 97% on large numbers: they convert 18 digits per big-number division instead of one (#570).
