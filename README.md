@@ -21,7 +21,7 @@ This adds the following dependency to your `mops.toml` config file:
 
 ```toml
 [dependencies]
-core = "2.7.1"
+core = "2.7.2"
 ```
 
 ## Contributing
