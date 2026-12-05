@@ -904,7 +904,10 @@ module {
   };
 
   func indexByBlockElement<T>(blockIndex : Nat, elementIndex : Nat) : Nat {
-    let d = blockIndex.toNat64();
+    // Both arguments are compact Nats (blockIndex <= 3 * 2^30,
+    // elementIndex < 2^31), so the wrapping conversions are exact and skip
+    // the overflow check of toNat64.
+    let d = Nat64.fromIntWrap(blockIndex);
 
     // We call all data blocks of the same capacity an "epoch". We number the epochs 0,1,2,...
     // A data block is in epoch e iff the data block has capacity 2 ** e.
@@ -913,7 +916,9 @@ module {
 
     // epoch of position's data block
     // e = 64 - lz
-    let lz = Nat64.bitcountLeadingZero(d / 3);
+    // d / 3 is computed as (d * 0xAAAA_AAAB) >> 33, which is exact for
+    // d < 2^32 and cheaper than a division.
+    let lz = Nat64.bitcountLeadingZero((d *% 0xAAAA_AAAB) >> 33);
 
     // capacity of all prior epochs combined
     // capacity_before_e = 2 * 4 ** (e - 1)
@@ -930,7 +935,7 @@ module {
     // value is exact whenever the true result fits in 64 bits. A plain >>
     // would erase the shifted-out bits and break this argument, which is
     // why the rotation <>> is used.
-    ((d -% (1 <>> lz)) <>> lz +% elementIndex.toNat64()).toNat()
+    ((d -% (1 <>> lz)) <>> lz +% Nat64.fromIntWrap(elementIndex)).toNat()
   };
 
   /// Returns the current number of elements in the list.
@@ -947,10 +952,11 @@ module {
   public func size<T>(self : List<T>) : Nat {
     // due to the design of List (blockIndex, elementIndex) pair points
     // exactly to the place where size-th element should be added
-    // so, it's the inlined version of indexByBlockElement
-    let d = self.blockIndex.toNat64();
-    let lz = Nat64.bitcountLeadingZero(d / 3);
-    Nat64.toNat((d -% (1 <>> lz)) <>> lz +% self.elementIndex.toNat64())
+    // so, it's the inlined version of indexByBlockElement (see there for
+    // the wrapping conversions and the division by 3)
+    let d = Nat64.fromIntWrap(self.blockIndex);
+    let lz = Nat64.bitcountLeadingZero((d *% 0xAAAA_AAAB) >> 33);
+    Nat64.toNat((d -% (1 <>> lz)) <>> lz +% Nat64.fromIntWrap(self.elementIndex))
   };
 
   // Returns the size of data block blockIndex, i.e. 2^e where e is the
@@ -1040,7 +1046,11 @@ module {
   ///
   /// Amortized Space: `O(1)`, Worst Case Space: `O(sqrt(n))`
   public func add<T>(self : List<T>, element : T) {
-    var elementIndex = self.elementIndex;
+    // The position is a Nat64: its arithmetic and comparisons compile to
+    // single instructions, while Nat ones are calls to bignum-capable
+    // runtime helpers. elementIndex is a compact Nat, so the wrapping
+    // conversion is exact.
+    var elementIndex = Nat64.fromIntWrap(self.elementIndex);
     if (elementIndex == 0) {
       growIndexBlockIfNeeded(self);
       let blockIndex = self.blockIndex;
@@ -1056,14 +1066,14 @@ module {
 
     let lastDataBlock = self.blocks[self.blockIndex];
 
-    lastDataBlock[elementIndex] := ?element;
+    lastDataBlock[elementIndex.toNat()] := ?element;
 
-    elementIndex += 1;
-    if (elementIndex == lastDataBlock.size()) {
+    elementIndex +%= 1;
+    if (elementIndex == Nat64.fromIntWrap(lastDataBlock.size())) {
       elementIndex := 0;
       self.blockIndex += 1
     };
-    self.elementIndex := elementIndex
+    self.elementIndex := elementIndex.toNat()
   };
 
   // Add an element without checking and resizing the List
@@ -1097,7 +1107,11 @@ module {
   ///
   /// Amortized Space: `O(1)`, Worst Case Space: `O(sqrt(n))`
   public func removeLast<T>(self : List<T>) : ?T {
-    var elementIndex = self.elementIndex;
+    // The position is a Nat64: its arithmetic and comparisons compile to
+    // single instructions, while Nat ones are calls to bignum-capable
+    // runtime helpers. elementIndex is a compact Nat, so the wrapping
+    // conversion is exact.
+    var elementIndex = Nat64.fromIntWrap(self.elementIndex);
     if (elementIndex == 0) {
       var blockIndex = self.blockIndex;
       if (blockIndex == 1) {
@@ -1107,21 +1121,22 @@ module {
       shrinkIndexBlockIfNeeded(self);
 
       blockIndex -= 1;
-      elementIndex := self.blocks[blockIndex].size();
+      elementIndex := Nat64.fromIntWrap(self.blocks[blockIndex].size());
 
       // Keep one totally empty block when removing
       if (blockIndex + 2 < self.blocks.size()) self.blocks[blockIndex + 2] := [var];
 
       self.blockIndex := blockIndex
     };
-    elementIndex -= 1;
+    elementIndex -%= 1;
 
     let lastDataBlock = self.blocks[self.blockIndex];
 
-    let element = lastDataBlock[elementIndex];
-    lastDataBlock[elementIndex] := null;
+    let e = elementIndex.toNat();
+    let element = lastDataBlock[e];
+    lastDataBlock[e] := null;
 
-    self.elementIndex := elementIndex;
+    self.elementIndex := e;
     return element
   };
 
@@ -1131,10 +1146,11 @@ module {
   // insertion position is returned (see prevIndexOf, truncate,
   // repeat/tabulate/addRepeat).
   func locate(index : Nat) : (Nat, Nat) {
-    // For the derivation of the bit arithmetic see locate_readable64
-    // and locate_optimal64 in test/List.test.mo; the latter is a
-    // verbatim copy of this function and tests its arithmetic across
-    // the full supported range.
+    // For the layout and the derivation of the bit arithmetic see the
+    // implementation notes, locateReadable and locateOptimal in
+    // test/List.internals.test.mo; locateOptimal is a verbatim copy of
+    // this function and tests its arithmetic across the full supported
+    // range.
     let i = index.toNat64();
     let lz = Nat64.bitcountLeadingZero(i);
     let lz2 = lz >> 1;
@@ -1168,6 +1184,11 @@ module {
     //   };
     // for index >= size the block lookup or the null slot check
     // below traps as required.
+    // KEEP IN SYNC with locate: this is a copy of its arithmetic, inlined
+    // because the call costs more. The arithmetic itself is tested through
+    // locateOptimal in test/List.internals.test.mo, a verbatim copy of locate;
+    // lists large enough to exercise this copy at big indices cannot be
+    // built in a test.
     let i = index.toNat64();
     let lz = Nat64.bitcountLeadingZero(i);
     let lz2 = lz >> 1;
@@ -1199,27 +1220,44 @@ module {
   ///
   /// Space: `O(1)`
   public func get<T>(self : List<T>, index : Nat) : ?T {
-    // The guard only rejects index >= 2^64. Any index in `[size, 2^64)` falls
-    // through to the physical checks below: a block index beyond blocks.size()
-    // or a null slot, so null is returned.
-    if (Prim.shiftRight(index, 64) != 0) return null;
-    // inlined version of locate
-    let (a, b) = do {
-      // the guard above ensures index < 2^64, so the wrap cannot trigger
-      let i = Nat64.fromIntWrap(index);
-      let lz = Nat64.bitcountLeadingZero(i);
-      let lz2 = lz >> 1;
-      if (lz & 1 == 0) {
-        ((((i << lz2) >> 32) ^ (0x1_0000_0000 >> lz2)).toNat(), (i & (0xFFFF_FFFF >> lz2)).toNat())
-      } else {
-        ((((i << lz2) >> 31) ^ (0x1_8000_0000 >> lz2)).toNat(), (i & (0x7FFF_FFFF >> lz2)).toNat())
-      }
-    };
+    // An index >= 2^64 wraps to some other value; converting back detects
+    // that. For an index in range both sides are the same compact Nat, so
+    // the equality returns on its first check and allocates nothing, also
+    // on 32-bit builds (legacy persistence), where compact Nats are below
+    // 2^30 and a comparison with a larger constant would box the index.
+    // Only for an index that is not compact (2^62 or more, on 32-bit
+    // builds 2^30 or more), which is out of range anyway, does i.toNat()
+    // allocate a temporary bignum.
+    let i = Nat64.fromIntWrap(index);
+    if (i.toNat() != index) return null;
+    // inlined version of locate. The two cases are written out in full and
+    // the bounds checks are done on Nat64 values: both avoid bignum-capable
+    // Nat comparisons and the boxing of a (Nat64, Nat64) tuple.
+    // A data block is either empty or of full capacity, and the element
+    // index computed by locate always fits a full one. Indices in
+    // [size, 2^64) give a block index beyond the index block or an empty
+    // data block.
+    // KEEP IN SYNC with locate: this is a copy of its arithmetic, inlined
+    // because the call costs more. The arithmetic itself is tested through
+    // locateOptimal in test/List.internals.test.mo, a verbatim copy of locate;
+    // lists large enough to exercise this copy at big indices cannot be
+    // built in a test.
+    let lz = Nat64.bitcountLeadingZero(i);
+    let lz2 = lz >> 1;
     let blocks = self.blocks;
-    if (a < blocks.size()) {
-      let db = blocks[a];
-      if (b < db.size()) db[b] else null
-    } else null
+    if (lz & 1 == 0) {
+      let a = ((i << lz2) >> 32) ^ (0x1_0000_0000 >> lz2);
+      if (a >= Nat64.fromIntWrap(blocks.size())) return null;
+      let db = blocks[a.toNat()];
+      let b = i & (0xFFFF_FFFF >> lz2);
+      if (b < Nat64.fromIntWrap(db.size())) db[b.toNat()] else null
+    } else {
+      let a = ((i << lz2) >> 31) ^ (0x1_8000_0000 >> lz2);
+      if (a >= Nat64.fromIntWrap(blocks.size())) return null;
+      let db = blocks[a.toNat()];
+      let b = i & (0x7FFF_FFFF >> lz2);
+      if (b < Nat64.fromIntWrap(db.size())) db[b.toNat()] else null
+    }
   };
 
   /// Overwrites the current element at `index` with `value`.
@@ -1240,6 +1278,11 @@ module {
     // inlined version of locate.
     // for index >= size the block lookup or the null slot check
     // below traps as required.
+    // KEEP IN SYNC with locate: this is a copy of its arithmetic, inlined
+    // because the call costs more. The arithmetic itself is tested through
+    // locateOptimal in test/List.internals.test.mo, a verbatim copy of locate;
+    // lists large enough to exercise this copy at big indices cannot be
+    // built in a test.
     let i = index.toNat64();
     let lz = Nat64.bitcountLeadingZero(i);
     let lz2 = lz >> 1;
