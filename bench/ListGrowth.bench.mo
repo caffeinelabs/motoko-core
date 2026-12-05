@@ -1,4 +1,4 @@
-import Bench "mo:bench";
+import Bench "mo:bench-helper";
 
 import Array "../src/Array";
 import List "../src/List";
@@ -22,24 +22,22 @@ module {
     }
   };
 
-  public func init() : Bench.Bench {
-    let bench = Bench.Bench();
+  public func init() : Bench.V1 {
+    let name = "List worst-case add";
+    let description = "The cost of one `add`, depending on what it has to do. In a List, an `add` usually writes one slot; at the start of a data block it allocates the block, and when the index block is full it also copies the index block. Both are O(sqrt n). A doubling array copies all n elements when it is full. Each cell measures a single `add` into a structure of about the column's size: the first size at or above it where that case happens.";
 
-    bench.name("List worst-case add");
-    bench.description("The cost of one `add`, depending on what it has to do. In a List, an `add` usually writes one slot; at the start of a data block it allocates the block, and when the index block is full it also copies the index block. Both are O(sqrt n). A doubling array copies all n elements when it is full. Each cell measures a single `add` into a structure of about the column's size: the first size at or above it where that case happens.");
-
-    bench.rows([
+    let rows = [
       "List add, typical",
       "List add, new data block",
       "List add, index block grows",
       "doubling array add, typical",
       "doubling array add, grows"
-    ]);
-    bench.cols([
+    ];
+    let cols = [
       "1_000",
       "100_000",
       "1_000_000"
-    ]);
+    ];
 
     type Case = { #typical; #newDataBlock; #indexBlockGrows };
 
@@ -67,25 +65,24 @@ module {
     let doublingTypical = sizes.map(func n = DoublingArray(2 * n, n));
     let doublingGrows = sizes.map(func n = DoublingArray(n, n));
 
-    bench.runner(
-      func(row, col) {
-        let c = switch col {
-          case "1_000" 0;
-          case "100_000" 1;
-          case "1_000_000" 2;
+    Bench.V1(
+      { name; description; rows; cols },
+      func(ri, ci) {
+        let c = switch ci {
+          case 0 0;
+          case 1 1;
+          case 2 2;
           case _ Runtime.unreachable()
         };
-        switch row {
-          case "List add, typical" typical[c].add(0);
-          case "List add, new data block" newDataBlock[c].add(0);
-          case "List add, index block grows" indexBlockGrows[c].add(0);
-          case "doubling array add, typical" doublingTypical[c].add(0);
-          case "doubling array add, grows" doublingGrows[c].add(0);
+        switch ri {
+          case 0 typical[c].add(0);
+          case 1 newDataBlock[c].add(0);
+          case 2 indexBlockGrows[c].add(0);
+          case 3 doublingTypical[c].add(0);
+          case 4 doublingGrows[c].add(0);
           case _ Runtime.unreachable()
         }
       }
-    );
-
-    bench
+    )
   }
 }

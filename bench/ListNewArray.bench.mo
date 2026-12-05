@@ -1,43 +1,42 @@
-import Bench "mo:bench";
+import Bench "mo:bench-helper";
 
 import List "../src/List";
 import PureList "../src/pure/List";
 import Runtime "../src/Runtime";
 
 module {
-  public func init() : Bench.Bench {
-    let bench = Bench.Bench();
+  public func init() : Bench.V1 {
+    let name = "List vs. pure/List for creating known-size arrays";
+    let description = "Performance comparison between List and pure/List for creating a new array.";
 
-    bench.name("List vs. pure/List for creating known-size arrays");
-    bench.description("Performance comparison between List and pure/List for creating a new array.");
-
-    bench.rows([
+    let rows = [
       "List",
       "pure/List"
-    ]);
-    bench.cols([
+    ];
+    let cols = [
       "0 (baseline)",
       "1",
       "5",
       "10",
       "100 (for loop)"
-    ]);
+    ];
 
-    bench.runner(
-      func(row, col) {
-        switch row {
-          case "List" {
-            switch col {
-              case "0 (baseline)" {
+    Bench.V1(
+      { name; description; rows; cols },
+      func(ri, ci) {
+        switch ri {
+          case 0 {
+            switch ci {
+              case 0 {
                 let list = List.empty<Nat>();
                 ignore list.toArray()
               };
-              case "1" {
+              case 1 {
                 let list = List.empty<Nat>();
                 list.add(0);
                 ignore list.toArray()
               };
-              case "5" {
+              case 2 {
                 let list = List.empty<Nat>();
                 list.add(0);
                 list.add(1);
@@ -46,7 +45,7 @@ module {
                 list.add(4);
                 ignore list.toArray()
               };
-              case "10" {
+              case 3 {
                 let list = List.empty<Nat>();
                 list.add(0);
                 list.add(1);
@@ -60,7 +59,7 @@ module {
                 list.add(9);
                 ignore list.toArray()
               };
-              case "100 (for loop)" {
+              case 4 {
                 let list = List.empty<Nat>();
                 var i = 0;
                 while (i < 100) {
@@ -72,18 +71,18 @@ module {
               case _ Runtime.unreachable()
             }
           };
-          case "pure/List" {
-            switch col {
-              case "0 (baseline)" {
+          case 1 {
+            switch ci {
+              case 0 {
                 let list = PureList.empty<Nat>();
                 ignore list.toArray()
               };
-              case "1" {
+              case 1 {
                 var list = PureList.empty<Nat>();
                 list := ?(0, list);
                 ignore list.toArray()
               };
-              case "5" {
+              case 2 {
                 var list = PureList.empty<Nat>();
                 list := ?(4, list);
                 list := ?(3, list);
@@ -92,7 +91,7 @@ module {
                 list := ?(0, list);
                 ignore list.toArray()
               };
-              case "10" {
+              case 3 {
                 var list = PureList.empty<Nat>();
                 list := ?(9, list);
                 list := ?(8, list);
@@ -106,7 +105,7 @@ module {
                 list := ?(0, list);
                 ignore list.toArray()
               };
-              case "100 (for loop)" {
+              case 4 {
                 var list = PureList.empty<Nat>();
                 var i = 0;
                 while (i < 100) {
@@ -121,8 +120,6 @@ module {
           case _ Runtime.unreachable()
         }
       }
-    );
-
-    bench
+    )
   }
 }
