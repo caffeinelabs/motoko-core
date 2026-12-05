@@ -108,7 +108,7 @@ func locateReadable(index : Nat) : (Nat, Nat) {
 };
 
 // Verbatim copy of the private locate in src/List.mo. KEEP IN SYNC WITH
-// src/List.mo.
+// src/List.mo, where at, get and put inline the same arithmetic.
 func locateOptimal(index : Nat) : (Nat, Nat) {
   let i = index.toNat64();
   let lz = Nat64.bitcountLeadingZero(i);
@@ -220,9 +220,11 @@ func fakeList(blockCount : Nat, blockIndex : Nat, elementIndex : Nat) : List.Lis
   var elementIndex = elementIndex
 };
 
-// size() derives the size from the insertion point alone, so crafted
-// insertion points (without data blocks) check it up to the maximum size
-// 2^61, whose blockIndex 3 * 2^30 is the largest that occurs.
+// size() derives the size from the insertion point alone. It computes
+// d / 3 for d = blockIndex as (d * 0xAAAA_AAAB) >> 33, which is exact only
+// for d < 2^32. Crafted insertion points (without data blocks) check it up
+// to the maximum size 2^61, whose blockIndex 3 * 2^30 is the largest d
+// that occurs.
 test(
   "size() of crafted states up to 2^61",
   func() {
@@ -230,6 +232,11 @@ test(
       let (b, e) = locateOptimal(size);
       let got = fakeList(1, b, e).size();
       if (got != size) Runtime.trap("size() of crafted list: expected " # size.toText() # ", got " # got.toText())
+    };
+    // and the multiply-shift itself on the edge of its stated range
+    for (d in [0, 1, 2, 3, 4, 5, 3_221_225_471, 3 * 2 ** 30, 3_221_225_473, 4_294_967_293, 4_294_967_294, 4_294_967_295].values()) {
+      let d64 = d.toNat64();
+      assert (d64 *% 0xAAAA_AAAB) >> 33 == d64 / 3
     }
   }
 );
