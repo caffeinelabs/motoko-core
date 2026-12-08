@@ -1,4 +1,5 @@
 ## Next
+* Add `InternetComputer.subnetSelfNodeCount`, wrapping `ic0.subnet_self_node_count`, so sizing a flexible HTTPS outcall's committee no longer requires importing `mo:⛔` (#TBD).
 
 ## 2.7.2
 * Fix `List.truncate` and `List.retain`, which trapped on a List created with `List.empty()` or emptied with `clear()`, and `List.fill`, which wrote past the end of a List shrunk with `removeLast`, so that `get` returned elements past the end (#578).
