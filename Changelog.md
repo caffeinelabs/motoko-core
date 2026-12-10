@@ -1,4 +1,5 @@
 ## Next
+* Speed up `List` functions that build or rebuild a List, among them `append`, `join`, `flatten`, `fromPure`, `retain`, `deduplicate`, `filter`, `reverse`, `fromIter`, `map` and `tabulate`: at 100,000 elements they take 8–77% fewer instructions. `retain` and `deduplicate` now trap with "List changed during retain" or "List changed during deduplicate" when the callback leaves the List with a different size or clears it, and `map`, `mapEntries` and `mapResult` also trap when `f` clears the List (#584).
 * Speed up `List` functions that read all elements or a range of them, among them the iterators, `forEach`, `foldLeft`, `find`, `max`, `toArray`, `sliceToVarArray` and `fill`: at 100,000 elements they take 2–57% fewer instructions, most of them 20–57% (#583).
 
 ## 2.7.2
