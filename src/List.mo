@@ -973,8 +973,9 @@ module {
     };
 
     // The write cursor is local, so a List that `predicate` changed would
-    // be left invalid: its removals null slots already compacted.
-    if (self.blockIndex != endBlock or self.elementIndex != endElement) Prim.trap "List changed during retain";
+    // be left invalid: its removals null slots already compacted, and after
+    // a clear the kept elements are in the detached data blocks.
+    if (changedSince(self, blocks, endBlock, endElement)) Prim.trap "List changed during retain";
     setInsertionPoint(self, wb, we, outSize);
     // clears the slots after the kept elements and shrinks the index block
     truncate(self, size(self))
@@ -1313,6 +1314,23 @@ module {
       i += 1
     };
     (out, e, outSize)
+  };
+
+  // Whether `list` no longer ends at (`endBlock`, `endElement`), or its
+  // index block is no longer `blocks`, as after a clear and a refill to the
+  // same size. Arrays have no reference equality: data block 1, of size 1,
+  // is stored in slot 0 of `blocks`, which always holds an empty data
+  // block, and slot 0 is read back through `list`. Nothing is allocated.
+  func changedSince<T>(list : List<T>, blocks : [var [var ?T]], endBlock : Nat, endElement : Nat) : Bool {
+    if (list.blockIndex != endBlock or list.elementIndex != endElement) return true;
+    // data block 1 holds the first element: when it is missing or
+    // unallocated, the List was empty and no callback ran
+    if (blocks.size() < 2 or blocks[1].size() == 0) return false;
+    let empty = blocks[0];
+    blocks[0] := blocks[1];
+    let replaced = list.blocks[0].size() != 1;
+    blocks[0] := empty;
+    replaced
   };
 
   // Sets the insertion point of `list` to position `e` of data block `b`
@@ -1709,7 +1727,7 @@ module {
     };
 
     // a List that `equal` changed would be left invalid, see retain
-    if (self.blockIndex != endBlock or self.elementIndex != endElement) Prim.trap "List changed during deduplicate";
+    if (changedSince(self, blocks, endBlock, endElement)) Prim.trap "List changed during deduplicate";
     setInsertionPoint(self, wb, we, outSize);
     // clears the slots after the kept elements and shrinks the index block
     truncate(self, size(self))

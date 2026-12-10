@@ -918,6 +918,25 @@ suite(
       }
     );
 
+    // retain and deduplicate trap with "List changed during ..." when the
+    // callback changes the List, including a clear and a refill to the same
+    // size. A trap cannot be caught in a test, so this checks that callbacks
+    // that only read the List do not trigger it.
+    test(
+      "retain and deduplicate with callbacks that read the List",
+      func() {
+        for (n in sizes.values()) {
+          let context = "size " # n.toText();
+          let a = List.tabulate<Nat>(n, func i = i);
+          a.retain(func x = x % 2 == 0 and a.size() == n and a.get(x) == ?x);
+          checkList("retain, " # context, a, Array.tabulate((n + 1) / 2, func i = 2 * i));
+          let b = List.tabulate<Nat>(n, func i = i / 2);
+          b.deduplicate(func(x : Nat, y : Nat) : Bool = b.size() == n and x == y);
+          checkList("deduplicate, " # context, b, Array.tabulate((n + 1) / 2, func i = i))
+        }
+      }
+    );
+
     // List.empty() and clear() leave a short index block of length 1.
     // truncate, and retain, which calls it, wrote past its end.
     test(
