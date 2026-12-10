@@ -626,7 +626,10 @@ module {
   ///
   /// The elements mapped are those `list` has when `map` is called:
   /// elements that `f` adds to `list` are not mapped, and `map` traps with
-  /// "List shrunk during map" if `f` removes elements from `list`.
+  /// "List shrunk during map" if `f` leaves `list` with fewer elements.
+  /// If `f` removes elements and adds at least as many back, `map` may not
+  /// trap: the result is then a valid List, but whether its elements come
+  /// from before or after the change is unspecified.
   ///
   /// Example:
   /// ```motoko include=import
@@ -931,8 +934,11 @@ module {
   /// assert list.toArray() == [2, 4];
   /// ```
   ///
-  /// Traps with "List changed during retain" if `predicate` adds elements
-  /// to `list` or removes elements from it.
+  /// Traps with "List changed during retain" if `predicate`
+  /// leaves `list` with a different size or clears it. If `predicate` removes
+  /// elements and adds as many back without clearing, the change may go
+  /// undetected: `list` is then still a valid List, but which elements it
+  /// holds is unspecified.
   ///
   /// Runtime: `O(size)`
   ///
@@ -1678,8 +1684,11 @@ module {
   /// assert list.equal(List.fromArray<Nat>([1, 2, 3]), Nat.equal);
   /// ```
   ///
-  /// Traps with "List changed during deduplicate" if `equal` adds elements
-  /// to `list` or removes elements from it.
+  /// Traps with "List changed during deduplicate" if `equal`
+  /// leaves `list` with a different size or clears it. If `equal` removes
+  /// elements and adds as many back without clearing, the change may go
+  /// undetected: `list` is then still a valid List, but which elements it
+  /// holds is unspecified.
   ///
   /// Runtime: O(size)
   ///
