@@ -1,4 +1,5 @@
 ## Next
+* Speed up `List` functions that read all elements or a range of them, among them the iterators, `forEach`, `foldLeft`, `find`, `max`, `toArray`, `sliceToVarArray` and `fill`: at 100,000 elements they take 2–57% fewer instructions, most of them 20–57% (#583).
 
 ## 2.7.2
 * Fix `List.truncate` and `List.retain`, which trapped on a List created with `List.empty()` or emptied with `clear()`, and `List.fill`, which wrote past the end of a List shrunk with `removeLast`, so that `get` returned elements past the end (#578).

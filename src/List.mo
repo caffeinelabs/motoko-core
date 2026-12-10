@@ -2178,7 +2178,12 @@ module {
           // the stored option is returned as is
           slot
         };
-        case (_) null
+        case (_) {
+          // the end of the List: store the position, which may be in a
+          // block just entered, so that a later call resumes there
+          elementIndex := position;
+          null
+        }
       }
     }
   };
@@ -2238,7 +2243,11 @@ module {
           i := index +% 1;
           ?(index.toNat(), x)
         };
-        case (_) null
+        case (_) {
+          // the end of the List, see values
+          elementIndex := position;
+          null
+        }
       }
     }
   };
