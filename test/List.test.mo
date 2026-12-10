@@ -821,6 +821,53 @@ suite(
       }
     );
 
+    // removeLast keeps the data block after the last element allocated.
+    // When values or enumerate reached the end at the start of that block,
+    // they did not store their position, so they skipped the next element
+    // added, and could trap once the List shrank.
+    test(
+      "values and enumerate resume after the end when the List changes",
+      func() {
+        for (n in sizes.values()) {
+          for (removed in [1, 2, 3, 8].values()) {
+            let context = "size " # n.toText() # " after removing " # removed.toText();
+            let list = List.tabulate<Nat>(n + removed, func i = i);
+            for (_ in Nat.range(0, removed)) ignore list.removeLast();
+            let values = list.values();
+            let enumerate = list.enumerate();
+            for (_ in values) {};
+            for (_ in enumerate) {};
+            assert values.next() == null;
+            assert enumerate.next() == null;
+            // the slot after the last element is allocated, so the iterators
+            // reach the new element
+            list.add(n);
+            check("values, " # context, values.next(), ?n, optEqual, showOpt);
+            switch (enumerate.next()) {
+              case (?(j, x)) assert j == n and x == n;
+              case null Runtime.trap("enumerate ended early, " # context)
+            };
+            assert values.next() == null;
+            assert enumerate.next() == null
+          };
+          for (removed in [1, 5, 28].values()) {
+            let list = List.tabulate<Nat>(n + removed, func i = i);
+            let values = list.values();
+            let enumerate = list.enumerate();
+            for (_ in Nat.range(0, n)) {
+              ignore values.next();
+              ignore enumerate.next()
+            };
+            for (_ in Nat.range(0, removed)) ignore list.removeLast();
+            for (_ in Nat.range(0, 3)) {
+              assert values.next() == null;
+              assert enumerate.next() == null
+            }
+          }
+        }
+      }
+    );
+
     // Removing more than the element just visited makes a reverse
     // iterator trap with "List shrunk during reverse iteration". A trap
     // cannot be caught in a test, so that case is not exercised here.

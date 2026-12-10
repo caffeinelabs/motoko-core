@@ -144,24 +144,28 @@ module {
   /// Space: `O(1)`
   public func fill<T>(self : List<T>, value : T) {
     let blocks = self.blocks;
-    let blockCount = blocks.size();
     let blockIndex = self.blockIndex;
-    let elementIndex = self.elementIndex;
+    // wrapped once instead of per element
+    let slot = ?value;
 
+    // the data blocks before blockIndex are full
     var i = 1;
-    while (i < blockCount) {
+    while (i < blockIndex) {
       let db = blocks[i];
-      let sz = if (i == blockIndex) elementIndex else db.size();
-
-      var j = 0;
-      while (j < sz) {
-        db[j] := ?value;
-        j += 1
-      };
-      // a data block after the last element can be allocated already (see
-      // removeLast); its slots must stay null
-      if (i == blockIndex) return;
+      for (j in db.keys()) db[j] := slot;
       i += 1
+    };
+
+    let elementIndex = self.elementIndex;
+    if (elementIndex != 0) {
+      let db = blocks[blockIndex];
+      // Nat64 position, see nextIndexOf
+      var j : Nat64 = 0;
+      let stop = Nat64.fromIntWrap(elementIndex);
+      while (j < stop) {
+        db[j.toNat()] := slot;
+        j +%= 1
+      }
     }
   };
 
@@ -189,11 +193,11 @@ module {
 
     while (i > 0) {
       let db = blocks[i];
-      let sz = db.size();
-      var j = if (i == blockIndex) elementIndex else sz;
+      // Nat64 position, see nextIndexOf
+      var j = Nat64.fromIntWrap(if (i == blockIndex) elementIndex else db.size());
       while (j > 0) {
-        j -= 1;
-        switch (db[j]) {
+        j -%= 1;
+        switch (db[j.toNat()]) {
           case (?x) result := ?(x, result);
           case null Prim.trap INTERNAL_ERROR
         }
@@ -591,19 +595,16 @@ module {
     let blocks = self.blocks;
     let blockCount = blocks.size();
 
+    // `for (j in db.keys())` compiles to a plain loop, without the bignum-
+    // capable Nat calls of a `while` loop over a Nat counter
     var i = 1;
     while (i < blockCount) {
       let db = blocks[i];
-      let sz = db.size();
-      if (sz == 0) return;
-
-      var j = 0;
-      while (j < sz) {
+      for (j in db.keys()) {
         switch (db[j]) {
           case (?x) db[j] := ?f(x);
           case null return
-        };
-        j += 1
+        }
       };
       i += 1
     }
@@ -1324,7 +1325,8 @@ module {
 
     array.sortInPlace(compare);
 
-    var index = 0;
+    // Nat64 index, see nextIndexOf
+    var index : Nat64 = 0;
 
     let blocks = self.blocks;
     let blockCount = blocks.size();
@@ -1332,17 +1334,12 @@ module {
     var i = 1;
     while (i < blockCount) {
       let db = blocks[i];
-      let sz = db.size();
-      if (sz == 0) return;
-
-      var j = 0;
-      while (j < sz) {
+      for (j in db.keys()) {
         switch (db[j]) {
-          case (?_) db[j] := ?array[index];
+          case (?_) db[j] := ?array[index.toNat()];
           case _ return
         };
-        index += 1;
-        j += 1
+        index +%= 1
       };
       i += 1
     }
@@ -1397,22 +1394,18 @@ module {
     let blocks = self.blocks;
     let blockCount = blocks.size();
 
+    // block 1 holds only the first element; the array iterator compiles to
+    // a plain loop
     var i = 2;
     while (i < blockCount) {
-      let db = blocks[i];
-      let sz = db.size();
-      if (sz == 0) return true;
-
-      var j = 0;
-      while (j < sz) {
-        switch (db[j]) {
+      for (slot in blocks[i].values()) {
+        switch (slot) {
           case (?x) switch (compare(x, prev)) {
             case (#greater or #equal) prev := x;
             case (#less) return false
           };
           case null return true
-        };
-        j += 1
+        }
       };
       i += 1
     };
@@ -1521,26 +1514,41 @@ module {
     if (fromInclusive >= size(self)) Prim.trap "List index out of bounds in nextIndexOf";
 
     let (blockIndex, elementIndex) = locate(fromInclusive);
-
     let blocks = self.blocks;
     let blockCount = blocks.size();
 
-    var i = blockIndex;
-    while (i < blockCount) {
-      let db = blocks[i];
-      let sz = db.size();
-      if (sz == 0) return null;
-
-      var j = if (i == blockIndex) elementIndex else 0;
+    // The first data block is scanned from elementIndex on. Positions are
+    // Nat64 so that the loop runs without bignum-capable Nat arithmetic.
+    do {
+      let db = blocks[blockIndex];
+      let sz = Nat64.fromIntWrap(db.size());
+      var j = Nat64.fromIntWrap(elementIndex);
       while (j < sz) {
-        switch (db[j]) {
-          case (?x) if (equal(x, element)) return ?indexByBlockElement(i, j);
+        switch (db[j.toNat()]) {
+          case (?x) if (equal(x, element)) return ?indexByBlockElement(blockIndex, j.toNat());
           case null return null
         };
-        j += 1
+        j +%= 1
+      }
+    };
+
+    // The following data blocks are scanned whole, with the array iterator
+    // that the compiler turns into a plain loop without bounds checks.
+    // Empty data blocks only follow the last used one, so the scan stops
+    // at the first null either way.
+    var i = blockIndex + 1;
+    while (i < blockCount) {
+      var j : Nat64 = 0;
+      for (slot in blocks[i].values()) {
+        switch (slot) {
+          case (?x) if (equal(x, element)) return ?indexByBlockElement(i, j.toNat());
+          case null return null
+        };
+        j +%= 1
       };
       i += 1
     };
+
     null
   };
 
@@ -1594,15 +1602,14 @@ module {
 
     var i = blockIndex;
     if (elementIndex == 0) i -= 1;
-
     while (i > 0) {
       let db = blocks[i];
-      let sz = db.size();
-      var j = if (i == blockIndex) elementIndex else sz;
+      // Nat64 position, see nextIndexOf
+      var j = Nat64.fromIntWrap(if (i == blockIndex) elementIndex else db.size());
       while (j > 0) {
-        j -= 1;
-        switch (db[j]) {
-          case (?x) if (equal(x, element)) return ?indexByBlockElement(i, j);
+        j -%= 1;
+        switch (db[j.toNat()]) {
+          case (?x) if (equal(x, element)) return ?indexByBlockElement(i, j.toNat());
           case null Prim.trap INTERNAL_ERROR
         }
       };
@@ -1627,10 +1634,23 @@ module {
   ///
   /// *Runtime and space assumes that `predicate` runs in O(1) time and space.
   public func find<T>(self : List<T>, predicate : T -> Bool) : ?T {
-    switch (findIndex(self, predicate)) {
-      case (?i) ?at(self, i);
-      case null null
-    }
+    let blocks = self.blocks;
+    let blockCount = blocks.size();
+
+    // the array iterator compiles to a plain loop
+    var i = 1;
+    while (i < blockCount) {
+      for (slot in blocks[i].values()) {
+        switch (slot) {
+          // return the stored option as is to avoid allocating a new one
+          case (?x) if (predicate(x)) return slot;
+          case null return null
+        }
+      };
+      i += 1
+    };
+
+    null
   };
 
   /// Finds the index of the first element in `list` for which `predicate` is true.
@@ -1657,22 +1677,21 @@ module {
     let blocks = self.blocks;
     let blockCount = blocks.size();
 
+    // the array iterator compiles to a plain loop; Nat64 position, see
+    // nextIndexOf
     var i = 1;
     while (i < blockCount) {
-      let db = blocks[i];
-      let sz = db.size();
-      if (sz == 0) return null;
-
-      var j = 0;
-      while (j < sz) {
-        switch (db[j]) {
-          case (?x) if (predicate(x)) return ?indexByBlockElement(i, j);
+      var j : Nat64 = 0;
+      for (slot in blocks[i].values()) {
+        switch (slot) {
+          case (?x) if (predicate(x)) return ?indexByBlockElement(i, j.toNat());
           case null return null
         };
-        j += 1
+        j +%= 1
       };
       i += 1
     };
+
     null
   };
 
@@ -1706,12 +1725,12 @@ module {
 
     while (i > 0) {
       let db = blocks[i];
-      let sz = db.size();
-      var j = if (i == blockIndex) elementIndex else sz;
+      // Nat64 position, see nextIndexOf
+      var j = Nat64.fromIntWrap(if (i == blockIndex) elementIndex else db.size());
       while (j > 0) {
-        j -= 1;
-        switch (db[j]) {
-          case (?x) if (predicate(x)) return ?indexByBlockElement(i, j);
+        j -%= 1;
+        switch (db[j.toNat()]) {
+          case (?x) if (predicate(x)) return ?indexByBlockElement(i, j.toNat());
           case null Prim.trap INTERNAL_ERROR
         }
       };
@@ -1844,22 +1863,18 @@ module {
     let blocks = self.blocks;
     let blockCount = blocks.size();
 
+    // the array iterator compiles to a plain loop
     var i = 1;
     while (i < blockCount) {
-      let db = blocks[i];
-      let sz = db.size();
-      if (sz == 0) return true;
-
-      var j = 0;
-      while (j < sz) {
-        switch (db[j]) {
+      for (slot in blocks[i].values()) {
+        switch (slot) {
           case (?x) if (not predicate(x)) return false;
           case null return true
-        };
-        j += 1
+        }
       };
       i += 1
     };
+
     true
   };
 
@@ -1910,27 +1925,40 @@ module {
   public func values<T>(self : List<T>) : Types.Iter<T> = object {
     let blocks = self.blocks.size();
     var blockIndex = 0;
-    var elementIndex = 0;
+    // position in data block `db`, kept as Nat32, see reader
+    var elementIndex : Nat32 = 0;
     var db : [var ?T] = self.blocks[blockIndex];
-    var dbSize = db.size();
+    var dbSize = Nat32.fromIntWrap(db.size());
 
     public func next() : ?T {
-      if (elementIndex == dbSize) {
+      // each field is read once per call
+      var position = elementIndex;
+      if (position == dbSize) {
         blockIndex += 1;
         if (blockIndex >= blocks) return null;
         db := self.blocks[blockIndex];
-        dbSize := db.size();
-        // reset before a possible return, so that later calls keep
-        // returning null instead of reading past the empty block
-        elementIndex := 0;
-        if (dbSize == 0) return null
-      };
-      switch (db[elementIndex]) {
-        case (?x) {
-          elementIndex += 1;
-          return ?x
+        let sz = Nat32.fromIntWrap(db.size());
+        dbSize := sz;
+        if (sz == 0) {
+          // stay consistent so that later calls keep returning null
+          elementIndex := 0;
+          return null
         };
-        case (_) return null
+        position := 0
+      };
+      let slot = db[position.toNat()];
+      switch (slot) {
+        case (?_) {
+          elementIndex := position +% 1;
+          // the stored option is returned as is
+          slot
+        };
+        case (_) {
+          // the end of the List: store the position, which may be in a
+          // block just entered, so that a later call resumes there
+          elementIndex := position;
+          null
+        }
       }
     }
   };
@@ -1961,30 +1989,40 @@ module {
   public func enumerate<T>(self : List<T>) : Types.Iter<(Nat, T)> = object {
     let blocks = self.blocks.size();
     var blockIndex = 0;
-    var elementIndex = 0;
-    var size = 0;
+    // position in data block `db` as Nat32 and the running index as
+    // Nat64, see reader
+    var elementIndex : Nat32 = 0;
+    var size : Nat32 = 0;
     var db : [var ?T] = [var];
-    var i = 0;
+    var i : Nat64 = 0;
 
     public func next() : ?(Nat, T) {
-      if (elementIndex == size) {
+      var position = elementIndex;
+      if (position == size) {
         blockIndex += 1;
         if (blockIndex >= blocks) return null;
         db := self.blocks[blockIndex];
-        size := db.size();
-        // reset before a possible return, so that later calls keep
-        // returning null instead of reading past the empty block
-        elementIndex := 0;
-        if (size == 0) return null
-      };
-      switch (db[elementIndex]) {
-        case (?x) {
-          let ret = ?(i, x);
-          elementIndex += 1;
-          i += 1;
-          return ret
+        let sz = Nat32.fromIntWrap(db.size());
+        size := sz;
+        if (sz == 0) {
+          // stay consistent so that later calls keep returning null
+          elementIndex := 0;
+          return null
         };
-        case (_) return null
+        position := 0
+      };
+      switch (db[position.toNat()]) {
+        case (?x) {
+          let index = i;
+          elementIndex := position +% 1;
+          i := index +% 1;
+          ?(index.toNat(), x)
+        };
+        case (_) {
+          // the end of the List, see values
+          elementIndex := position;
+          null
+        }
       }
     }
   };
@@ -2018,14 +2056,16 @@ module {
   /// Space: `O(1)`
   public func reverseValues<T>(self : List<T>) : Types.Iter<T> = object {
     var blockIndex = self.blockIndex;
-    var elementIndex = self.elementIndex;
+    // position in data block `db`, kept as Nat32, see reader
+    var elementIndex = Nat32.fromIntWrap(self.elementIndex);
     var db : [var ?T] = if (blockIndex < self.blocks.size()) {
       self.blocks[blockIndex]
     } else { [var] };
 
     public func next() : ?T {
-      if (elementIndex != 0) {
-        elementIndex -= 1
+      var position = elementIndex;
+      if (position != 0) {
+        position -%= 1
       } else {
         // the first data block is exhausted: stay there, so that later
         // calls keep returning null instead of underflowing blockIndex
@@ -2035,10 +2075,10 @@ module {
         // the List shrank below the iterator
         if (blockIndex >= blocks.size() or blocks[blockIndex].size() == 0) Prim.trap REVERSE_SHRUNK;
         db := blocks[blockIndex];
-        elementIndex := db.size() - 1
+        position := Nat32.fromIntWrap(db.size()) -% 1
       };
-
-      let slot = db[elementIndex];
+      elementIndex := position;
+      let slot = db[position.toNat()];
       switch (slot) {
         case (?_) slot;
         // a removed element: the List shrank since the iterator was created
@@ -2074,16 +2114,19 @@ module {
   ///
   /// Warning: Allocates memory on the heap to store ?(Nat, T).
   public func reverseEnumerate<T>(self : List<T>) : Types.Iter<(Nat, T)> = object {
-    var i = size(self);
+    // the running index as Nat64, the position in data block `db` as
+    // Nat32, see reader
+    var i = Nat64.fromIntWrap(size(self));
     var blockIndex = self.blockIndex;
-    var elementIndex = self.elementIndex;
+    var elementIndex = Nat32.fromIntWrap(self.elementIndex);
     var db : [var ?T] = if (blockIndex < self.blocks.size()) {
       self.blocks[blockIndex]
     } else { [var] };
 
     public func next() : ?(Nat, T) {
-      if (elementIndex != 0) {
-        elementIndex -= 1
+      var position = elementIndex;
+      if (position != 0) {
+        position -%= 1
       } else {
         // the first data block is exhausted: stay there, so that later
         // calls keep returning null instead of underflowing blockIndex
@@ -2093,15 +2136,17 @@ module {
         // the List shrank below the iterator
         if (blockIndex >= blocks.size() or blocks[blockIndex].size() == 0) Prim.trap REVERSE_SHRUNK;
         db := blocks[blockIndex];
-        elementIndex := db.size() - 1
+        position := Nat32.fromIntWrap(db.size()) -% 1
       };
-      switch (db[elementIndex]) {
+      elementIndex := position;
+      switch (db[position.toNat()]) {
         case (?x) {
-          i -= 1;
-          return ?(i, x)
+          let index = i -% 1;
+          i := index;
+          ?(index.toNat(), x)
         };
         // a removed element: the List shrank since the iterator was created
-        case (_) Prim.trap REVERSE_SHRUNK
+        case null Prim.trap REVERSE_SHRUNK
       }
     }
   };
@@ -2262,28 +2307,8 @@ module {
   ///
   /// Space: `O(size)`
   public func toArray<T>(self : List<T>) : [T] {
-    var blockIndex = 0;
-    var elementIndex = 0;
-    var sz = 0;
-    var db : [var ?T] = [var];
-
-    func generator(_ : Nat) : T {
-      if (elementIndex == sz) {
-        blockIndex += 1;
-        db := self.blocks[blockIndex];
-        sz := db.size();
-        elementIndex := 0
-      };
-      switch (db[elementIndex]) {
-        case (?x) {
-          elementIndex += 1;
-          return x
-        };
-        case (_) Prim.trap INTERNAL_ERROR
-      }
-    };
-
-    Array.tabulate(size(self), generator)
+    // the cursor of sliceToArray, see there
+    Array.tabulate(size(self), sliceToArrayBase(self, 0).next)
   };
 
   /// Creates a List containing elements from an Array.
@@ -2348,31 +2373,27 @@ module {
   /// Space: `O(size)`
   public func toVarArray<T>(self : List<T>) : [var T] {
     let ?fs = first(self) else return [var];
-
     let array = VarArray.repeat(fs, size(self));
 
-    var index = 0;
+    // the array iterator compiles to a plain loop; Nat64 index, see
+    // nextIndexOf
+    var index : Nat64 = 0;
 
     let blocks = self.blocks;
     let blockCount = blocks.size();
 
     var i = 1;
     while (i < blockCount) {
-      let db = blocks[i];
-      let sz = db.size();
-      if (sz == 0) return array;
-
-      var j = 0;
-      while (j < sz) {
-        switch (db[j]) {
-          case (?x) array[index] := x;
+      for (slot in blocks[i].values()) {
+        switch (slot) {
+          case (?x) array[index.toNat()] := x;
           case null return array
         };
-        j += 1;
-        index += 1
+        index +%= 1
       };
       i += 1
     };
+
     array
   };
 
@@ -2490,19 +2511,14 @@ module {
     let blocks = self.blocks;
     let blockCount = blocks.size();
 
+    // the array iterator compiles to a plain loop
     var i = 1;
     while (i < blockCount) {
-      let db = blocks[i];
-      let sz = db.size();
-      if (sz == 0) return;
-
-      var j = 0;
-      while (j < sz) {
-        switch (db[j]) {
+      for (slot in blocks[i].values()) {
+        switch (slot) {
           case (?x) f(x);
           case null return
-        };
-        j += 1
+        }
       };
       i += 1
     }
@@ -2530,24 +2546,21 @@ module {
   ///
   /// *Runtime and space assumes that `f` runs in O(1) time and space.
   public func forEachEntry<T>(self : List<T>, f : (Nat, T) -> ()) {
-    var index = 0;
+    // the array iterator compiles to a plain loop; Nat64 index, see
+    // nextIndexOf
+    var index : Nat64 = 0;
+
     let blocks = self.blocks;
     let blockCount = blocks.size();
 
     var i = 1;
     while (i < blockCount) {
-      let db = blocks[i];
-      let sz = db.size();
-      if (sz == 0) return;
-
-      var j = 0;
-      while (j < sz) {
-        switch (db[j]) {
-          case (?x) f(index, x);
+      for (slot in blocks[i].values()) {
+        switch (slot) {
+          case (?x) f(index.toNat(), x);
           case null return
         };
-        j += 1;
-        index += 1
+        index +%= 1
       };
       i += 1
     }
@@ -2596,59 +2609,74 @@ module {
   /// Space: O(1)
   public func range<T>(self : List<T>, fromInclusive : Int, toExclusive : Int) : Types.Iter<T> = object {
     let (start, end) = actualInterval(fromInclusive, toExclusive, size(self));
-    let blocks = self.blocks.size();
+
+    // The iterator walks data blocks from the one holding `start` to the one
+    // holding `end - 1`. Within the current data block `db` it reads slots
+    // `j` until `stop`. Positions within a block are below 2^31 and kept
+    // as Nat32, see reader.
+    let (lastBlock, lastStop) : (Nat, Nat32) = if (start < end) {
+      let (block, element) = locate(end - 1 : Nat);
+      (block, Nat32.fromIntWrap(element) +% 1)
+    } else (0, 0);
+
     var blockIndex = 0;
-    var elementIndex = 0;
-    if (start != 0) {
-      let (block, element) = locate(start - 1);
+    var db : [var ?T] = [var];
+    var j : Nat32 = 0;
+    var stop : Nat32 = 0;
+    if (start < end) {
+      let (block, element) = locate(start);
       blockIndex := block;
-      elementIndex := element + 1
+      db := self.blocks[block];
+      j := Nat32.fromIntWrap(element);
+      stop := if (block == lastBlock) lastStop else Nat32.fromIntWrap(db.size())
+    } else {
+      // an empty range: next() returns null right away
+      blockIndex := lastBlock
     };
-    var db : [var ?T] = self.blocks[blockIndex];
-    var dbSize = db.size();
-    var index = start;
 
     public func next() : ?T {
-      if (index >= end) return null;
-      index += 1;
-
-      if (elementIndex == dbSize) {
+      // each field is read once per call
+      var position = j;
+      if (position == stop) {
+        if (blockIndex == lastBlock) return null;
         blockIndex += 1;
-        if (blockIndex >= blocks) return null;
         db := self.blocks[blockIndex];
-        dbSize := db.size();
-        if (dbSize == 0) return null;
-        elementIndex := 0
+        let sz = Nat32.fromIntWrap(db.size());
+        // the List shrank during iteration
+        if (sz == 0) return null;
+        position := 0;
+        stop := if (blockIndex == lastBlock) lastStop else sz
       };
-      let ret = db[elementIndex];
-      elementIndex += 1;
-      ret
+      j := position +% 1;
+      db[position.toNat()]
     }
   };
 
   func sliceToArrayBase<T>(self : List<T>, start : Nat) : {
     next(i : Nat) : T
   } = object {
+    // a cursor like the one of reader, see there
     var blockIndex = 0;
-    var elementIndex = 0;
+    var elementIndex : Nat32 = 0;
     if (start != 0) {
       let (block, element) = locate(start - 1);
       blockIndex := block;
-      elementIndex := element + 1
+      elementIndex := Nat32.fromIntWrap(element) +% 1
     };
     var db : [var ?T] = self.blocks[blockIndex];
-    var dbSize = db.size();
+    var dbSize = Nat32.fromIntWrap(db.size());
 
-    public func next(i : Nat) : T {
-      if (elementIndex == dbSize) {
+    public func next(_ : Nat) : T {
+      var position = elementIndex;
+      if (position == dbSize) {
         blockIndex += 1;
         db := self.blocks[blockIndex];
-        dbSize := db.size();
-        elementIndex := 0
+        dbSize := Nat32.fromIntWrap(db.size());
+        position := 0
       };
-      switch (db[elementIndex]) {
+      switch (db[position.toNat()]) {
         case (?x) {
-          elementIndex += 1;
+          elementIndex := position +% 1;
           return x
         };
         case null Prim.trap INTERNAL_ERROR
@@ -2706,7 +2734,52 @@ module {
   /// Space: O(toExclusive - fromInclusive)
   public func sliceToVarArray<T>(self : List<T>, fromInclusive : Int, toExclusive : Int) : [var T] {
     let (start, end) = actualInterval(fromInclusive, toExclusive, size(self));
-    VarArray.tabulate(end - start : Nat, sliceToArrayBase(self, start).next)
+    if (start == end) return [var];
+
+    // Copy block by block into an array seeded with the first element,
+    // instead of calling a generator closure per element. Positions are
+    // Nat64, see nextIndexOf.
+    let array = VarArray.repeat(at(self, start), end - start : Nat);
+    let blocks = self.blocks;
+    let (fromBlock, fromElement) = locate(start);
+    let (toBlock, toElement) = locate(end);
+    // copies slots [from, to) of block, which are all in use, to array
+    // from position k on and returns the next position. k is passed
+    // around rather than captured: a captured var would live in a heap box.
+    func copyPart(block : [var ?T], from : Nat, to : Nat, k : Nat64) : Nat64 {
+      var j = Nat64.fromIntWrap(from);
+      var p = k;
+      let stop = Nat64.fromIntWrap(to);
+      while (j < stop) {
+        switch (block[j.toNat()]) {
+          case (?x) array[p.toNat()] := x;
+          case null Prim.trap INTERNAL_ERROR
+        };
+        j +%= 1;
+        p +%= 1
+      };
+      p
+    };
+
+    if (fromBlock == toBlock) {
+      ignore copyPart(blocks[fromBlock], fromElement, toElement, 0);
+      return array
+    };
+    var k = copyPart(blocks[fromBlock], fromElement, blocks[fromBlock].size(), 0);
+    var i = fromBlock + 1;
+    while (i < toBlock) {
+      for (slot in blocks[i].values()) {
+        switch (slot) {
+          case (?x) array[k.toNat()] := x;
+          case null Prim.trap INTERNAL_ERROR
+        };
+        k +%= 1
+      };
+      i += 1
+    };
+    // toBlock may not exist when toElement == 0
+    if (toElement != 0) ignore copyPart(blocks[toBlock], 0, toElement, k);
+    array
   };
 
   /// Like `forEachEntry` but iterates through the list in reverse order,
@@ -2732,8 +2805,9 @@ module {
   ///
   /// *Runtime and space assumes that `f` runs in O(1) time and space.
   public func reverseForEachEntry<T>(self : List<T>, f : (Nat, T) -> ()) {
-    // the index of the element visited next, counting down
-    var index = size(self);
+    // the index of the element visited next, counting down; Nat64 index
+    // and positions, see nextIndexOf
+    var index = Nat64.fromIntWrap(size(self));
 
     let blocks = self.blocks;
     let blockIndex = self.blockIndex;
@@ -2744,13 +2818,12 @@ module {
 
     while (i > 0) {
       let db = blocks[i];
-      let sz = db.size();
-      var j = if (i == blockIndex) elementIndex else sz;
+      var j = Nat64.fromIntWrap(if (i == blockIndex) elementIndex else db.size());
       while (j > 0) {
-        j -= 1;
-        index -= 1;
-        switch (db[j]) {
-          case (?x) f(index, x);
+        j -%= 1;
+        index -%= 1;
+        switch (db[j.toNat()]) {
+          case (?x) f(index.toNat(), x);
           case null Prim.trap INTERNAL_ERROR
         }
       };
@@ -2787,11 +2860,11 @@ module {
 
     while (i > 0) {
       let db = blocks[i];
-      let sz = db.size();
-      var j = if (i == blockIndex) elementIndex else sz;
+      // Nat64 position, see nextIndexOf
+      var j = Nat64.fromIntWrap(if (i == blockIndex) elementIndex else db.size());
       while (j > 0) {
-        j -= 1;
-        switch (db[j]) {
+        j -%= 1;
+        switch (db[j.toNat()]) {
           case (?x) f(x);
           case null Prim.trap INTERNAL_ERROR
         }
@@ -2817,20 +2890,22 @@ module {
   public func forEachInRange<T>(self : List<T>, f : T -> (), fromInclusive : Nat, toExclusive : Nat) {
     if (not (fromInclusive <= toExclusive and toExclusive <= size(self))) Prim.trap("List range invalid in forEachInRange");
 
+    // calls f on slots [from, to) of block, which are all in use.
+    // Positions are Nat64, see nextIndexOf.
     func traverseBlock(block : [var ?T], f : T -> (), from : Nat, to : Nat) {
-      var i = from;
-      while (i < to) {
-        switch (block[i]) {
+      var i = Nat64.fromIntWrap(from);
+      let stop = Nat64.fromIntWrap(to);
+      while (i < stop) {
+        switch (block[i.toNat()]) {
           case (?value) f(value);
           case null Prim.trap(INTERNAL_ERROR)
         };
-        i += 1
+        i +%= 1
       }
     };
 
     let (fromBlock, fromElement) = locate(fromInclusive);
     let (toBlock, toElement) = locate(toExclusive);
-
     let blocks = self.blocks;
     let sz = blocks.size();
 
@@ -2841,10 +2916,17 @@ module {
 
     traverseBlock(blocks[fromBlock], f, fromElement, blocks[fromBlock].size());
 
+    // the blocks in between are full: traverse them with the array
+    // iterator, which the compiler turns into a plain loop
     var i = fromBlock + 1;
     let to = Nat.min(toBlock, sz);
     while (i < to) {
-      traverseBlock(blocks[i], f, 0, blocks[i].size());
+      for (slot in blocks[i].values()) {
+        switch (slot) {
+          case (?value) f(value);
+          case null Prim.trap(INTERNAL_ERROR)
+        }
+      };
       i += 1
     };
 
@@ -2904,22 +2986,18 @@ module {
     let blocks = self.blocks;
     let blockCount = blocks.size();
 
+    // block 1 holds only the first element; the array iterator compiles to
+    // a plain loop
     var i = 2;
     while (i < blockCount) {
-      let db = blocks[i];
-      let sz = db.size();
-      if (sz == 0) return ?maxSoFar;
-
-      var j = 0;
-      while (j < sz) {
-        switch (db[j]) {
+      for (slot in blocks[i].values()) {
+        switch (slot) {
           case (?x) switch (compare(x, maxSoFar)) {
             case (#greater) maxSoFar := x;
             case _ {}
           };
           case null return ?maxSoFar
-        };
-        j += 1
+        }
       };
       i += 1
     };
@@ -2956,22 +3034,18 @@ module {
     let blocks = self.blocks;
     let blockCount = blocks.size();
 
+    // block 1 holds only the first element; the array iterator compiles to
+    // a plain loop
     var i = 2;
     while (i < blockCount) {
-      let db = blocks[i];
-      let sz = db.size();
-      if (sz == 0) return ?minSoFar;
-
-      var j = 0;
-      while (j < sz) {
-        switch (db[j]) {
+      for (slot in blocks[i].values()) {
+        switch (slot) {
           case (?x) switch (compare(x, minSoFar)) {
             case (#less) minSoFar := x;
             case _ {}
           };
           case null return ?minSoFar
-        };
-        j += 1
+        }
       };
       i += 1
     };
@@ -3011,20 +3085,21 @@ module {
     while (i < blockCount) {
       let db1 = blocks1[i];
       let db2 = blocks2[i];
-      let sz = Nat.min(db1.size(), db2.size());
+      // Nat64 position, see nextIndexOf
+      let sz = Nat64.fromIntWrap(Nat.min(db1.size(), db2.size()));
       if (sz == 0) return true;
-
-      var j = 0;
+      var j : Nat64 = 0;
       while (j < sz) {
+        let k = j.toNat();
         // nested switches only to avoid allocating a tuple for a pair switch
-        switch (db1[j]) {
-          case (?x) switch (db2[j]) {
+        switch (db1[k]) {
+          case (?x) switch (db2[k]) {
             case (?y) if (not equal(x, y)) return false;
             case null return true
           };
           case null return true
         };
-        j += 1
+        j +%= 1
       };
       i += 1
     };
@@ -3062,14 +3137,15 @@ module {
     label l while (i < blockCount) {
       let db1 = blocks1[i];
       let db2 = blocks2[i];
-      let sz = Nat.min(db1.size(), db2.size());
+      // Nat64 position, see nextIndexOf
+      let sz = Nat64.fromIntWrap(Nat.min(db1.size(), db2.size()));
       if (sz == 0) break l;
-
-      var j = 0;
+      var j : Nat64 = 0;
       while (j < sz) {
+        let k = j.toNat();
         // nested switches only to avoid allocating a tuple for a pair switch
-        switch (db1[j]) {
-          case (?x) switch (db2[j]) {
+        switch (db1[k]) {
+          case (?x) switch (db2[k]) {
             case (?y) switch (compare(x, y)) {
               case (#less) return #less;
               case (#greater) return #greater;
@@ -3079,7 +3155,7 @@ module {
           };
           case null break l
         };
-        j += 1
+        j +%= 1
       };
       i += 1
     };
@@ -3112,19 +3188,15 @@ module {
     let blocks = self.blocks;
     let blockCount = blocks.size();
 
+    // block 1 holds only the first element; the array iterator compiles to
+    // a plain loop
     var i = 2;
     label l while (i < blockCount) {
-      let db = blocks[i];
-      let sz = db.size();
-      if (sz == 0) break l;
-
-      var j = 0;
-      while (j < sz) {
-        switch (db[j]) {
+      for (slot in blocks[i].values()) {
+        switch (slot) {
           case (?x) text #= ", " # toText(x);
           case null break l
-        };
-        j += 1
+        }
       };
       i += 1
     };
@@ -3156,22 +3228,18 @@ module {
     let blocks = self.blocks;
     let blockCount = blocks.size();
 
+    // the array iterator compiles to a plain loop
     var i = 1;
     while (i < blockCount) {
-      let db = blocks[i];
-      let sz = db.size();
-      if (sz == 0) return accumulation;
-
-      var j = 0;
-      while (j < sz) {
-        switch (db[j]) {
+      for (slot in blocks[i].values()) {
+        switch (slot) {
           case (?x) accumulation := combine(accumulation, x);
           case null return accumulation
-        };
-        j += 1
+        }
       };
       i += 1
     };
+
     accumulation
   };
 
@@ -3205,11 +3273,11 @@ module {
 
     while (i > 0) {
       let db = blocks[i];
-      let sz = db.size();
-      var j = if (i == blockIndex) elementIndex else sz;
+      // Nat64 position, see nextIndexOf
+      var j = Nat64.fromIntWrap(if (i == blockIndex) elementIndex else db.size());
       while (j > 0) {
-        j -= 1;
-        switch (db[j]) {
+        j -%= 1;
+        switch (db[j.toNat()]) {
           case (?x) accumulation := combine(x, accumulation);
           case null Prim.trap INTERNAL_ERROR
         }
@@ -3241,37 +3309,35 @@ module {
     if (vsize <= 1) return;
 
     let (finalBlock, finalElement) = locate(vsize / 2);
-
     let blocks = self.blocks;
 
+    // front cursor (i, j) and back cursor (blockIndexBack,
+    // elementIndexBack); element positions are Nat64, see nextIndexOf
     var blockIndexBack = self.blockIndex;
-    var elementIndexBack = self.elementIndex;
-    var dbBack : [var ?T] = if (blockIndexBack < self.blocks.size()) {
-      self.blocks[blockIndexBack]
+    var elementIndexBack = Nat64.fromIntWrap(self.elementIndex);
+    var dbBack : [var ?T] = if (blockIndexBack < blocks.size()) {
+      blocks[blockIndexBack]
     } else { [var] };
 
     var i = 1;
-    var index = 0;
     while (i <= finalBlock) {
       let db = blocks[i];
-      let sz = if (i == finalBlock) finalElement else db.size();
-
-      var j = 0;
+      let sz = Nat64.fromIntWrap(if (i == finalBlock) finalElement else db.size());
+      var j : Nat64 = 0;
       while (j < sz) {
         if (elementIndexBack == 0) {
           blockIndexBack -= 1;
-          dbBack := self.blocks[blockIndexBack];
-          elementIndexBack := dbBack.size() - 1
+          dbBack := blocks[blockIndexBack];
+          elementIndexBack := Nat64.fromIntWrap(dbBack.size()) -% 1
         } else {
-          elementIndexBack -= 1
+          elementIndexBack -%= 1
         };
-
-        let temp = db[j];
-        db[j] := dbBack[elementIndexBack];
-        dbBack[elementIndexBack] := temp;
-
-        j += 1;
-        index += 1
+        let front = j.toNat();
+        let back = elementIndexBack.toNat();
+        let temp = db[front];
+        db[front] := dbBack[back];
+        dbBack[back] := temp;
+        j +%= 1
       };
       i += 1
     }
@@ -3365,26 +3431,34 @@ module {
   ///
   /// Space: `O(1)`
   public func reader<T>(self : List<T>, start : Nat) : () -> T {
+    // The cursor is the data block `db` at blockIndex and the position
+    // elementIndex in it. The cursor lives in the closure, where a Nat
+    // would need bignum-capable arithmetic and a Nat64 boxing checks. The
+    // position is below 2^31 (the largest data block holds 2^31 elements),
+    // so it is kept as a Nat32, whose boxed form is just a shift.
     var blockIndex = 0;
-    var elementIndex = 0;
+    var elementIndex : Nat32 = 0;
     if (start != 0) {
       let (block, element) = locate(start - 1);
       blockIndex := block;
-      elementIndex := element + 1
+      elementIndex := Nat32.fromIntWrap(element) +% 1
     };
     var db : [var ?T] = self.blocks[blockIndex];
-    var dbSize = db.size();
+    var dbSize = Nat32.fromIntWrap(db.size());
+
     func next() : T {
       // Note: next() traps when reading beyond end of list
-      if (elementIndex == dbSize) {
+      // each field is read once per call
+      var position = elementIndex;
+      if (position == dbSize) {
         blockIndex += 1;
         db := self.blocks[blockIndex];
-        dbSize := db.size();
-        elementIndex := 0
+        dbSize := Nat32.fromIntWrap(db.size());
+        position := 0
       };
-      switch (db[elementIndex]) {
+      switch (db[position.toNat()]) {
         case (?ret) {
-          elementIndex += 1;
+          elementIndex := position +% 1;
           return ret
         };
         case (_) Prim.trap("List index out of bounds in reader")
