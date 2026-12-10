@@ -648,6 +648,7 @@ module {
     let endElement = self.elementIndex;
     let lastBlock = if (endElement == 0) endBlock - 1 : Nat else endBlock;
     let oldBlocks = self.blocks;
+    let oldSize = size(self);
     // Building each data block with VarArray.tabulate avoids the write
     // barrier that a store per element would pay, which costs more than
     // the closure call per element. Only the last data block, in use up to
@@ -673,6 +674,8 @@ module {
         )
       }
     );
+    // `f` removed elements that were already mapped, for example with clear
+    if (size(self) < oldSize) Prim.trap "List shrunk during map";
 
     {
       var blocks = blocks;
@@ -741,6 +744,7 @@ module {
     let lastBlock = if (endElement == 0) endBlock - 1 : Nat else endBlock;
     let blocks = VarArray.repeat<[var ?R]>([var], copyIndexBlockLength(self));
     let oldBlocks = self.blocks;
+    let oldSize = size(self);
 
     // the running index is Nat64, see nextIndexOf
     var index : Nat64 = 0;
@@ -776,6 +780,8 @@ module {
       };
       i += 1
     };
+    // `f` removed elements that were already mapped, see map
+    if (size(self) < oldSize) Prim.trap "List shrunk during mapEntries";
 
     {
       var blocks = blocks;
@@ -817,6 +823,7 @@ module {
     let endElement = self.elementIndex;
     let lastBlock = if (endElement == 0) endBlock - 1 : Nat else endBlock;
     let oldBlocks = self.blocks;
+    let oldSize = size(self);
 
     // data blocks are built with VarArray.tabulate, see map
     let blocks = VarArray.tabulate(
@@ -854,6 +861,8 @@ module {
         )
       }
     );
+    // `f` removed elements that were already mapped, see map
+    if (size(self) < oldSize) Prim.trap "List shrunk during mapResult";
 
     switch (error) {
       case (null) #ok {
@@ -922,10 +931,16 @@ module {
   /// assert list.toArray() == [2, 4];
   /// ```
   ///
+  /// Traps with "List changed during retain" if `predicate` adds elements
+  /// to `list` or removes elements from it.
+  ///
   /// Runtime: `O(size)`
   ///
   /// Space: `O(sqrt(size))` if the index block shrinks, otherwise `O(1)`
   public func retain<T>(self : List<T>, predicate : T -> Bool) {
+    // the end position, to detect a `predicate` that changes the List
+    let endBlock = self.blockIndex;
+    let endElement = self.elementIndex;
     let blocks = self.blocks;
     let blockCount = blocks.size();
 
@@ -957,6 +972,9 @@ module {
       i += 1
     };
 
+    // The write cursor is local, so a List that `predicate` changed would
+    // be left invalid: its removals null slots already compacted.
+    if (self.blockIndex != endBlock or self.elementIndex != endElement) Prim.trap "List changed during retain";
     setInsertionPoint(self, wb, we, outSize);
     // clears the slots after the kept elements and shrinks the index block
     truncate(self, size(self))
@@ -1642,6 +1660,9 @@ module {
   /// assert list.equal(List.fromArray<Nat>([1, 2, 3]), Nat.equal);
   /// ```
   ///
+  /// Traps with "List changed during deduplicate" if `equal` adds elements
+  /// to `list` or removes elements from it.
+  ///
   /// Runtime: O(size)
   ///
   /// Space: `O(sqrt(size))` if the index block shrinks, otherwise `O(1)`
@@ -1650,6 +1671,9 @@ module {
       case (?x) x;
       case _ return
     };
+    // the end position, to detect an `equal` that changes the List
+    let endBlock = self.blockIndex;
+    let endElement = self.elementIndex;
 
     let blocks = self.blocks;
     let blockCount = blocks.size();
@@ -1684,6 +1708,8 @@ module {
       i += 1
     };
 
+    // a List that `equal` changed would be left invalid, see retain
+    if (self.blockIndex != endBlock or self.elementIndex != endElement) Prim.trap "List changed during deduplicate";
     setInsertionPoint(self, wb, we, outSize);
     // clears the slots after the kept elements and shrinks the index block
     truncate(self, size(self))
