@@ -18,7 +18,9 @@ module {
       ("strictly descending", func n = Array.tabulate(n, func i = (n - i : Nat))),
       ("descending with ties", func n = Array.tabulate(n, func i = (n - i : Nat) / 2)),
       ("sorted, then 3 smaller appended", func n = Array.tabulate(n, func i = if (i + 3 < n) i + 3 else (n - i : Nat))),
-      ("4 sorted blocks", func n = Array.tabulate(n, func i = i % (n / 4 + 1))),
+      // block k is [ceil(k * n / 4), ceil((k + 1) * n / 4)), so every block
+      // is nonempty from 4 elements on
+      ("4 sorted blocks", func n = Array.tabulate(n, func i = (i - (i * 4 / n * n + 3) / 4 : Nat))),
       ("strictly descending, then ascending", func n = Array.tabulate(n, func i = if (i < n / 2) (n - i : Nat) else i))
     ];
     let result : [[(Text, [Nat])]] = Array.tabulate(

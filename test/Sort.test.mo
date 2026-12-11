@@ -185,8 +185,9 @@ func checkInsertionSorts(keys : [Nat]) {
   for (i in Nat.range(0, n + 5)) {
     if ((i < 3 or i >= n + 3) and to[i] != sentinel) Runtime.trap("insertionSortSmallMove " # debug_show keys # " wrote outside its range")
   };
-  for (i in Nat.range(0, n)) {
-    if (from[i + 1] != input[i]) Runtime.trap("insertionSortSmallMove " # debug_show keys # " changed its source")
+  for (i in Nat.range(0, n + 2)) {
+    let expected = if (i < 1 or i >= n + 1) sentinel else input[i - 1];
+    if (from[i] != expected) Runtime.trap("insertionSortSmallMove " # debug_show keys # " changed its source")
   }
 };
 
@@ -302,6 +303,7 @@ test(
       checkPermutation("Array.sort, size " # n.toText(), input, input.sort(coin));
       checkPermutation("VarArray.sort, size " # n.toText(), input, input.toVarArray<E>().sort(coin).toArray());
       checkPermutation("Iter.sort, size " # n.toText(), input, input.values().sort(coin).toArray());
+      checkPermutation("List.sort, size " # n.toText(), input, List.fromArray<E>(input).sort(coin).toArray());
       let list = List.fromArray<E>(input);
       list.sortInPlace(coin);
       checkPermutation("List.sortInPlace, size " # n.toText(), input, list.toArray())
@@ -352,7 +354,13 @@ test(
           honest := calls;
           checkPermutation("VarArray.sort" # context, source, source.toVarArray<E>().sort(late).toArray());
           honest := calls;
-          checkPermutation("Iter.sort" # context, source, source.values().sort(late).toArray())
+          checkPermutation("Iter.sort" # context, source, source.values().sort(late).toArray());
+          honest := calls;
+          checkPermutation("List.sort" # context, source, List.fromArray<E>(source).sort(late).toArray());
+          honest := calls;
+          let list = List.fromArray<E>(source);
+          list.sortInPlace(late);
+          checkPermutation("List.sortInPlace" # context, source, list.toArray())
         }
       }
     }
