@@ -9,8 +9,9 @@ import PRNG "../src/internal/PRNG";
 // Runs whose length is a fixed fraction of the array or a fixed number of
 // elements, so that the inputs stay the same when the length of the
 // shortest kept run (longRun, see the glossary of src/internal/MergeSort.mo)
-// changes; and runs one element shorter than n / log2(n), a candidate
-// longRun.
+// changes; and runs one element shorter than max(32, n / log2(n)), where
+// log2(n) is the number of bits of n: longRun from 8,192 elements on, so
+// only the 10,000 and 100,000 columns are at the threshold.
 module {
   public func init() : Bench.V1 {
     let description = "`VarArray.sortInPlace` on random keys with sorted runs of fixed length, records sorted by `Nat.compare` on their `key` field. `one run of L`: random keys with one sorted run of L elements (random keys, sorted) starting at a third of the array. `runs of L`: random keys sorted in consecutive blocks of L. `runs of n / log2(n) - 1`: blocks of `max(32, n / b) - 1` elements, where b is the number of bits of n. 200 arrays per cell up to 256 elements, 10 at 1,000, 2 at 4,096, one from 10,000.";
