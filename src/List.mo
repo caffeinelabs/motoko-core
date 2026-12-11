@@ -934,11 +934,13 @@ module {
   /// assert list.toArray() == [2, 4];
   /// ```
   ///
-  /// Traps with "List changed during retain" if `predicate`
-  /// leaves `list` with a different size or clears it. If `predicate` removes
-  /// elements and adds as many back without clearing, the change may go
-  /// undetected: `list` is then still a valid List, but which elements it
-  /// holds is unspecified.
+  /// `predicate` must not access `list`. If it does, the behavior is
+  /// unspecified: reads may return any elements or trap, `put` may change
+  /// any elements or trap, and adding or removing elements may change any
+  /// elements or trap, in `predicate` or later in `retain`, for example with
+  /// "List changed during retain". The only guarantee: if nothing traps,
+  /// `list` is a valid List afterwards, and later operations on it work as
+  /// on any List.
   ///
   /// Runtime: `O(size)`
   ///
@@ -967,6 +969,8 @@ module {
               wb += 1;
               out := blocks[wb];
               outSize := Nat64.fromIntWrap(out.size());
+              // a data block that `predicate` freed
+              if (outSize == 0) Prim.trap "List changed during retain";
               we := 0
             };
             out[we.toNat()] := slot;
@@ -978,10 +982,16 @@ module {
       i += 1
     };
 
-    // The write cursor is local, so a List that `predicate` changed would
-    // be left invalid: its removals null slots already compacted, and after
-    // a clear the kept elements are in the detached data blocks.
-    if (changedSince(self, blocks, endBlock, endElement)) Prim.trap "List changed during retain";
+    // The write cursor is local, so a List that `predicate` changed could be
+    // left invalid. It is valid if its end is back where it was and the
+    // write cursor is not past that end: the List as `predicate` left it
+    // holds elements up to that end, and the loop writes only elements.
+    // The cursor passes the end when the loop reads and keeps elements that
+    // `predicate` added past the end and later removed. A replaced index
+    // block, as after a clear and a refill, also traps, because the kept
+    // elements are then in detached data blocks.
+    let pastEnd = wb > endBlock or (wb == endBlock and we.toNat() > endElement);
+    if (pastEnd or changedSince(self, blocks, endBlock, endElement)) Prim.trap "List changed during retain";
     setInsertionPoint(self, wb, we, outSize);
     // clears the slots after the kept elements and shrinks the index block
     truncate(self, size(self))
@@ -1684,11 +1694,13 @@ module {
   /// assert list.equal(List.fromArray<Nat>([1, 2, 3]), Nat.equal);
   /// ```
   ///
-  /// Traps with "List changed during deduplicate" if `equal`
-  /// leaves `list` with a different size or clears it. If `equal` removes
-  /// elements and adds as many back without clearing, the change may go
-  /// undetected: `list` is then still a valid List, but which elements it
-  /// holds is unspecified.
+  /// `equal` must not access `list`. If it does, the behavior is
+  /// unspecified: reads may return any elements or trap, `put` may change
+  /// any elements or trap, and adding or removing elements may change any
+  /// elements or trap, in `equal` or later in `deduplicate`, for example with
+  /// "List changed during deduplicate". The only guarantee: if nothing traps,
+  /// `list` is a valid List afterwards, and later operations on it work as
+  /// on any List.
   ///
   /// Runtime: O(size)
   ///
@@ -1722,6 +1734,8 @@ module {
                 wb += 1;
                 out := blocks[wb];
                 outSize := Nat64.fromIntWrap(out.size());
+                // a data block that `equal` freed
+                if (outSize == 0) Prim.trap "List changed during deduplicate";
                 we := 0
               };
               out[we.toNat()] := slot;
@@ -1735,8 +1749,9 @@ module {
       i += 1
     };
 
-    // a List that `equal` changed would be left invalid, see retain
-    if (changedSince(self, blocks, endBlock, endElement)) Prim.trap "List changed during deduplicate";
+    // a List that `equal` changed could be left invalid, see retain
+    let pastEnd = wb > endBlock or (wb == endBlock and we.toNat() > endElement);
+    if (pastEnd or changedSince(self, blocks, endBlock, endElement)) Prim.trap "List changed during deduplicate";
     setInsertionPoint(self, wb, we, outSize);
     // clears the slots after the kept elements and shrinks the index block
     truncate(self, size(self))
