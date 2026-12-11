@@ -1,10 +1,12 @@
 import VarArray "../src/VarArray";
+import Array "../src/Array";
 import Int "../src/Int";
 import Iter "../src/Iter";
 import Char "../src/Char";
 import Nat "../src/Nat";
 import Text "../src/Text";
 import Suite "mo:matchers/Suite";
+import SortInputs "shared/SortInputs";
 import T "mo:matchers/Testable";
 import M "mo:matchers/Matchers";
 import Order "../src/Order";
@@ -822,4 +824,64 @@ let suite = Suite.suite(
   ]
 );
 
-Suite.run(suite)
+Suite.run(suite);
+
+// VarArray.sort and VarArray.sortInPlace on inputs that take every path of
+// the sort, against a reference sort: test/shared/SortInputs.mo
+Suite.run(
+  Suite.suite(
+    "VarArray.sort and VarArray.sortInPlace, every size path and shape",
+    SortInputs.inputs().map(
+      func(input : (Text, [Nat])) : Suite.Suite {
+        let (name, keys) = input;
+        let expected = SortInputs.referenceSort(keys).toVarArray<Nat>();
+        let inPlace = keys.toVarArray<Nat>();
+        inPlace.sortInPlace(Nat.compare);
+        Suite.suite(
+          name,
+          [
+            Suite.test("sort", keys.toVarArray<Nat>().sort(Nat.compare), M.equals(varArray(T.natTestable, expected))),
+            Suite.test("sortInPlace", inPlace, M.equals(varArray(T.natTestable, expected)))
+          ]
+        )
+      }
+    )
+  )
+);
+
+Suite.run(
+  Suite.suite(
+    "VarArray.sort copies",
+    [
+      Suite.test(
+        "sort leaves its input as it is",
+        do {
+          let input = [var 3, 1, 2];
+          ignore input.sort(Nat.compare);
+          input
+        },
+        M.equals(varArray(T.natTestable, [var 3, 1, 2]))
+      ),
+      Suite.test(
+        "the result of sort does not change with its input",
+        do {
+          let input = [var 3, 1, 2];
+          let sorted = input.sort(Nat.compare);
+          input[0] := 0;
+          sorted
+        },
+        M.equals(varArray(T.natTestable, [var 1, 2, 3]))
+      ),
+      Suite.test(
+        "sortInPlace sorts the array it is given",
+        do {
+          let input = [var 3, 1, 2];
+          let same = input;
+          input.sortInPlace(Nat.compare);
+          same
+        },
+        M.equals(varArray(T.natTestable, [var 1, 2, 3]))
+      )
+    ]
+  )
+)
