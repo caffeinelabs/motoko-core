@@ -994,6 +994,59 @@ suite(
       }
     );
 
+    // The same changes during map, mapEntries and mapResult, on 12
+    // elements. These cases do not trap, and the source and the result
+    // must be valid.
+    test(
+      "map functions return a valid List when f changes the source",
+      func() {
+        for (function in Nat.range(0, 3)) {
+          for (pattern in Nat.range(0, 4)) {
+            for ((g, i, j) in [(2, 0, 1), (5, 5, 6)].values()) {
+              let list = List.tabulate<Nat>(12, func k = k);
+              var call = 0;
+              var removed = 0;
+              func change(x : Nat) : Nat {
+                let c = call;
+                call += 1;
+                switch pattern {
+                  case 0 {
+                    if (c == i) for (k in Nat.range(0, g)) list.add(1000 + k);
+                    if (c == j) for (_ in Nat.range(0, g)) ignore list.removeLast()
+                  };
+                  case 1 {
+                    if (c == i) for (_ in Nat.range(0, g)) if (list.removeLast() != null) removed += 1;
+                    if (c == j) for (_ in Nat.range(0, removed)) list.add(2000)
+                  };
+                  case 2 {
+                    if (c == i) {
+                      for (_ in Nat.range(0, g)) ignore list.removeLast();
+                      for (_ in Nat.range(0, g)) list.add(3000)
+                    }
+                  };
+                  case _ {
+                    if (c == i) { removed := list.size(); list.clear() };
+                    if (c == j) for (_ in Nat.range(0, removed)) list.add(4000)
+                  }
+                };
+                x + 1
+              };
+              let result = switch function {
+                case 0 list.map<Nat, Nat>(change);
+                case 1 list.mapEntries<Nat, Nat>(func(x, _) = change(x));
+                case _ switch (list.mapResult<Nat, Nat, ()>(func x = #ok(change(x)))) {
+                  case (#ok r) r;
+                  case (#err _) Runtime.trap "mapResult returned an error"
+                }
+              };
+              assertValid(result);
+              assertValid(list)
+            }
+          }
+        }
+      }
+    );
+
     // List.empty() and clear() leave a short index block of length 1.
     // truncate, and retain, which calls it, wrote past its end.
     test(

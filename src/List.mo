@@ -677,8 +677,12 @@ module {
         )
       }
     );
-    // `f` removed elements that were already mapped, for example with clear
-    if (size(self) < oldSize) Prim.trap "List shrunk during map";
+    // `f` removed elements that were already mapped, for example with clear.
+    // Or `f` removed elements and added them back after a shrink of the
+    // index block: the data blocks it freed stay empty in `oldBlocks`, so
+    // the result would miss them. Allocated data blocks are a prefix of the
+    // index block, so a freed block up to lastBlock leaves lastBlock empty.
+    if (size(self) < oldSize or (lastBlock > 0 and oldBlocks[lastBlock].size() == 0)) Prim.trap "List shrunk during map";
 
     {
       var blocks = blocks;
@@ -768,7 +772,8 @@ module {
           index +%= 1
         }
       } else {
-        // the last data block, in use up to endElement
+        // the last data block, in use up to endElement; `f` may have freed it
+        if (oldBlock.size() == 0) Prim.trap "List shrunk during mapEntries";
         var j : Nat64 = 0;
         let stop = Nat64.fromIntWrap(endElement);
         while (j < stop) {
@@ -784,7 +789,7 @@ module {
       i += 1
     };
     // `f` removed elements that were already mapped, see map
-    if (size(self) < oldSize) Prim.trap "List shrunk during mapEntries";
+    if (size(self) < oldSize or (lastBlock > 0 and oldBlocks[lastBlock].size() == 0)) Prim.trap "List shrunk during mapEntries";
 
     {
       var blocks = blocks;
@@ -865,7 +870,7 @@ module {
       }
     );
     // `f` removed elements that were already mapped, see map
-    if (size(self) < oldSize) Prim.trap "List shrunk during mapResult";
+    if (size(self) < oldSize or (lastBlock > 0 and oldBlocks[lastBlock].size() == 0)) Prim.trap "List shrunk during mapResult";
 
     switch (error) {
       case (null) #ok {
