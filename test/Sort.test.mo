@@ -452,6 +452,34 @@ suite(
 );
 
 test(
+  "every sort is the stable sort from 8,192 elements on",
+  func() {
+    // From 8,192 elements on longRun is n / log2(n), log2(n) being the
+    // number of bits of n, and there can be more than 17 pieces. Blocks of
+    // n / 12 are kept there but not below; blocks of longRun - 1, longRun
+    // and 1.5 * longRun are on both sides of the threshold; descending
+    // blocks with ties are straightened; and a sorted array with a random
+    // middle tenth has stretches between kept runs.
+    let random = Random(17);
+    for (n in [8_191, 8_192, 10_000, 40_000].values()) {
+      var bits = 0;
+      var m = n;
+      while (m > 0) {
+        bits += 1;
+        m /= 2
+      };
+      let longRun = if (n < 8_192) n / 8 else n / bits;
+      let context = "size " # n.toText();
+      for (block in [n / 12, (longRun - 1 : Nat), longRun, longRun + longRun / 2].values()) {
+        checkAllSorts(context # " sorted blocks of " # block.toText(), Array.tabulate(n, func i = (i % block) / 2));
+        checkAllSorts(context # " descending blocks with ties of " # block.toText(), Array.tabulate(n, func i = (block - i % block : Nat) / 2))
+      };
+      checkAllSorts(context # " sorted, random middle tenth", Array.tabulate(n, func i = if (i >= n * 45 / 100 and i < n * 55 / 100) random.below(n) else i))
+    }
+  }
+);
+
+test(
   "an inconsistent compare still returns a permutation of the input",
   func() {
     let random = Random(11);
