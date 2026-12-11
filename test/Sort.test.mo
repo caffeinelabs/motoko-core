@@ -105,13 +105,17 @@ func checkAllSorts(context : Text, keys : [Nat]) {
   };
 
   // MergeSort.sortInPlace sorts a prefix, as Iter.sort uses it, and must not
-  // touch the rest: the elements after it have the smallest key, so a sort
-  // that reached them would move them
+  // touch the rest: comparing an element after it traps, and the check
+  // below catches any write there
   let n = input.size();
   let sentinel : E = (0, n);
   let prefix = VarArray.tabulate<E>(n + 3, func i = if (i < n) input[i] else sentinel);
+  func guarded(a : E, b : E) : Order.Order {
+    if (a.1 >= n or b.1 >= n) Runtime.trap(context # ", MergeSort.sortInPlace compared an element past the prefix");
+    counted(a, b)
+  };
   calls := 0;
-  MergeSort.sortInPlace(prefix, n.toNat32(), counted);
+  MergeSort.sortInPlace(prefix, n.toNat32(), guarded);
   checkCalls("MergeSort.sortInPlace of a prefix");
   checkStableSort(context # ", MergeSort.sortInPlace of a prefix", input, Array.tabulate(n, func i = prefix[i]));
   if (prefix[n] != sentinel or prefix[n + 1] != sentinel or prefix[n + 2] != sentinel) {
@@ -505,7 +509,7 @@ test(
 );
 
 test(
-  "a compare that turns inconsistent after the scan still returns a permutation",
+  "a compare that turns inconsistent in the scan or later still returns a permutation",
   func() {
     // Each input has a long run, so the scan keeps it: the first three
     // quarters ascending, or strictly descending, or a run over the middle
