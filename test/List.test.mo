@@ -918,6 +918,136 @@ suite(
       }
     );
 
+    // retain and deduplicate trap with "List changed during ..." when the
+    // callback changes the List, including a clear and a refill to the same
+    // size. A trap cannot be caught in a test, so this checks that callbacks
+    // that only read the List do not trigger it.
+    test(
+      "retain and deduplicate with callbacks that read the List",
+      func() {
+        for (n in sizes.values()) {
+          let context = "size " # n.toText();
+          let a = List.tabulate<Nat>(n, func i = i);
+          // the reads come first, so that they run for every element
+          a.retain(func x = a.size() == n and a.get(x) == ?x and x % 2 == 0);
+          checkList("retain, " # context, a, Array.tabulate((n + 1) / 2, func i = 2 * i));
+          let b = List.tabulate<Nat>(n, func i = i / 2);
+          b.deduplicate(func(x : Nat, y : Nat) : Bool = b.size() == n and x == y);
+          checkList("deduplicate, " # context, b, Array.tabulate((n + 1) / 2, func i = i))
+        }
+      }
+    );
+
+    // A callback that changes the List leaves unspecified elements, or
+    // traps. These cases do not trap, and the List must still be valid.
+    test(
+      "retain and deduplicate leave a valid List when a callback changes it",
+      func() {
+        // (deduplicate, pattern, g, i, j) on 9 elements, keeping every
+        // other element; pattern 0 adds g elements in call i and removes
+        // them in call j, pattern 1 removes g and adds them back later,
+        // pattern 2 removes g and adds them back in call i, pattern 3
+        // clears in call i and refills in call j
+        let cases : [(Bool, Nat, Nat, Nat, Nat)] = [
+          (false, 0, 1, 7, 8),
+          (false, 0, 1, 7, 9),
+          (false, 1, 2, 0, 1),
+          (false, 2, 3, 1, 2),
+          (true, 0, 1, 7, 8),
+          (true, 0, 2, 0, 9),
+          (true, 1, 2, 0, 1),
+          (true, 1, 2, 8, 9),
+          (true, 2, 3, 1, 2),
+          (true, 3, 2, 8, 9)
+        ];
+        for ((dedup, pattern, g, i, j) in cases.values()) {
+          let list = List.tabulate<Nat>(9, func k = if dedup k / 2 else k);
+          var call = 0;
+          var removed = 0;
+          func change() : Bool {
+            let c = call;
+            call += 1;
+            switch pattern {
+              case 0 {
+                if (c == i) for (k in Nat.range(0, g)) list.add(1000 + k);
+                if (c == j) for (_ in Nat.range(0, g)) ignore list.removeLast()
+              };
+              case 1 {
+                if (c == i) for (_ in Nat.range(0, g)) if (list.removeLast() != null) removed += 1;
+                if (c == j) for (_ in Nat.range(0, removed)) list.add(2000)
+              };
+              case 2 {
+                if (c == i) {
+                  for (_ in Nat.range(0, g)) ignore list.removeLast();
+                  for (_ in Nat.range(0, g)) list.add(3000)
+                }
+              };
+              case _ {
+                if (c == i) { removed := list.size(); list.clear() };
+                if (c == j) for (_ in Nat.range(0, removed)) list.add(4000)
+              }
+            };
+            c % 2 == 0
+          };
+          if dedup list.deduplicate(func(_ : Nat, _ : Nat) : Bool = not change()) else list.retain(func _ = change());
+          assertValid(list)
+        }
+      }
+    );
+
+    // The same changes during map, mapEntries and mapResult, on 12
+    // elements. These cases do not trap, and the source and the result
+    // must be valid.
+    test(
+      "map functions return a valid List when f changes the source",
+      func() {
+        for (function in Nat.range(0, 3)) {
+          for (pattern in Nat.range(0, 4)) {
+            for ((g, i, j) in [(2, 0, 1), (5, 5, 6)].values()) {
+              let list = List.tabulate<Nat>(12, func k = k);
+              var call = 0;
+              var removed = 0;
+              func change(x : Nat) : Nat {
+                let c = call;
+                call += 1;
+                switch pattern {
+                  case 0 {
+                    if (c == i) for (k in Nat.range(0, g)) list.add(1000 + k);
+                    if (c == j) for (_ in Nat.range(0, g)) ignore list.removeLast()
+                  };
+                  case 1 {
+                    if (c == i) for (_ in Nat.range(0, g)) if (list.removeLast() != null) removed += 1;
+                    if (c == j) for (_ in Nat.range(0, removed)) list.add(2000)
+                  };
+                  case 2 {
+                    if (c == i) {
+                      for (_ in Nat.range(0, g)) ignore list.removeLast();
+                      for (_ in Nat.range(0, g)) list.add(3000)
+                    }
+                  };
+                  case _ {
+                    if (c == i) { removed := list.size(); list.clear() };
+                    if (c == j) for (_ in Nat.range(0, removed)) list.add(4000)
+                  }
+                };
+                x + 1
+              };
+              let result = switch function {
+                case 0 list.map<Nat, Nat>(change);
+                case 1 list.mapEntries<Nat, Nat>(func(x, _) = change(x));
+                case _ switch (list.mapResult<Nat, Nat, ()>(func x = #ok(change(x)))) {
+                  case (#ok r) r;
+                  case (#err _) Runtime.trap "mapResult returned an error"
+                }
+              };
+              assertValid(result);
+              assertValid(list)
+            }
+          }
+        }
+      }
+    );
+
     // List.empty() and clear() leave a short index block of length 1.
     // truncate, and retain, which calls it, wrote past its end.
     test(

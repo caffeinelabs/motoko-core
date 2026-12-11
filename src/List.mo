@@ -52,6 +52,56 @@ module {
 
   let REVERSE_SHRUNK = "List shrunk during reverse iteration";
 
+  // Cost model behind the loops in this module
+  //
+  // The choices below were measured with `mops bench --query` on moc
+  // 1.16.0 and 2.2.4, see bench/ListPoint.bench.mo,
+  // bench/ListTraversal.bench.mo and bench/ListBuild.bench.mo. Re-measure
+  // before changing a hot loop.
+  //
+  // - Nat arithmetic and comparisons compile to runtime calls (B_add,
+  //   B_lt, B_eq, ...) of about 15-25 instructions each, because a Nat may
+  //   be a bignum. Hot loops therefore count in Nat64 locals, which
+  //   compile to single wasm instructions, and convert to Nat only to
+  //   subscript an array. On 32-bit builds (legacy persistence) a Nat
+  //   above 2^30 is a bignum, so comparing with such a constant allocates:
+  //   see the guard in get.
+  // - `for (x in a.values())` and `for (i in a.keys())` compile to plain
+  //   loops without calls or bounds checks, so whole data blocks are
+  //   walked with them.
+  // - State captured by a closure or an object (iterators, reader,
+  //   sliceToArray) lives in heap boxes: a Nat there needs the runtime
+  //   calls above and a Nat64 a range check on every write, while a Nat32
+  //   is boxed by a shift. Positions within a data block (below 2^31) are
+  //   therefore kept as Nat32 there, and each field is read once per call.
+  // - Every `self.field` read is a lookup by field hash: read a field once
+  //   into a local. A (Nat64, Nat64) tuple returned by an `if` is boxed:
+  //   write both branches out instead (at, get, put).
+  // - Calls are not inlined. Calling add, or a closure, per element
+  //   dominates the cost of a builder, so the functions that fill a fresh
+  //   List keep its insertion point in locals (see nextOutBlock).
+  // - Storing a pointer into an existing array goes through the write
+  //   barrier of the incremental GC: every store checks whether a GC
+  //   increment is running, and while one is, the barrier records the
+  //   overwritten pointer for the mark phase and resolves forwarding
+  //   pointers after objects were moved. VarArray.tabulate fills a fresh
+  //   array with plain stores instead, at the price of a closure call per
+  //   element. Hence:
+  //   - a fresh data block whose element j depends only on slot j of
+  //     another block (map, mapResult, clone) is built with
+  //     VarArray.tabulate (map and mapResult check a bound per element
+  //     only in the last, partly used data block);
+  //   - one that needs another running index (tabulate, fromArray,
+  //     fromVarArray, mapEntries) is allocated with VarArray.repeat and
+  //     filled in a loop: a `base + j` Nat addition in the closure, or a
+  //     counter captured in a heap box, costs more than the barrier check
+  //     (measured +7% to +60%);
+  //   - in-place updates (put, fill, mapInPlace, retain, ...) pay the
+  //     barrier in any case.
+  //   The benchmarks run as queries, where no GC increment runs, so they
+  //   measure only the check; the full barrier makes store loops costlier
+  //   in update calls.
+
   /// Creates a new empty List for elements of type T.
   ///
   /// Example:
@@ -101,13 +151,17 @@ module {
       i += 1
     };
     if (elementIndex != 0) {
-      dataBlocks[blockIndex] := if (Option.isNull(initValue)) VarArray.repeat(
-        null,
-        dataBlockSize(blockIndex)
-      ) else VarArray.tabulate(
-        dataBlockSize(blockIndex),
-        func i = if (i < elementIndex) initValue else null
-      )
+      let db = VarArray.repeat<?T>(null, dataBlockSize(blockIndex));
+      if (not Option.isNull(initValue)) {
+        // Nat64 position, see nextIndexOf
+        var j : Nat64 = 0;
+        let stop = Nat64.fromIntWrap(elementIndex);
+        while (j < stop) {
+          db[j.toNat()] := initValue;
+          j +%= 1
+        }
+      };
+      dataBlocks[blockIndex] := db
     };
 
     {
@@ -223,15 +277,28 @@ module {
   /// Space: `O(size)`
   /// @deprecated M0235
   public func fromPure<T>(pure : PureList.List<T>) : List<T> {
-    var p = pure;
     let list = empty<T>();
+    // local insertion point, see nextOutBlock
+    var out : [var ?T] = [var];
+    var e : Nat64 = 0;
+    var outSize : Nat64 = 0;
+    var p = pure;
     loop {
       switch (p) {
         case (?(x, xs)) {
-          add(list, x);
+          if (e == outSize) {
+            out := nextOutBlock(list, outSize);
+            outSize := Nat64.fromIntWrap(out.size());
+            e := 0
+          };
+          out[e.toNat()] := ?x;
+          e +%= 1;
           p := xs
         };
-        case null return list
+        case null {
+          finishOut(list, e, outSize);
+          return list
+        }
       }
     }
   };
@@ -274,10 +341,14 @@ module {
       let to = Nat.min(elementIndex + cnt, dbSize);
       cnt -= to - elementIndex;
 
-      while (elementIndex < to) {
-        block[elementIndex] := initValue;
-        elementIndex += 1
+      // Nat64 position, see nextIndexOf
+      var j = Nat64.fromIntWrap(elementIndex);
+      let stop = Nat64.fromIntWrap(to);
+      while (j < stop) {
+        block[j.toNat()] := initValue;
+        j +%= 1
       };
+      elementIndex := to;
 
       if (elementIndex == dbSize) {
         elementIndex := 0;
@@ -353,11 +424,12 @@ module {
     };
     if (elementIndex != 0) {
       let block = newBlocks[blockIndex];
-      var i = elementIndex;
-      let to = block.size();
-      while (i < to) {
-        block[i] := null;
-        i += 1
+      // Nat64 position, see nextIndexOf
+      var j = Nat64.fromIntWrap(elementIndex);
+      let stop = Nat64.fromIntWrap(block.size());
+      while (j < stop) {
+        block[j.toNat()] := null;
+        j +%= 1
       }
     }
   };
@@ -404,20 +476,33 @@ module {
     let blocks = newIndexBlockLength(Nat.toNat32(if (elementIndex == 0) { blockIndex - 1 } else blockIndex));
     let dataBlocks = VarArray.repeat<[var ?T]>([var], blocks);
 
+    // Each data block is allocated null-filled and then written in a loop
+    // over its keys, which the compiler turns into a plain loop: there is
+    // no closure call per element as with VarArray.tabulate. The running
+    // index is Nat64 so that it advances without bignum-capable Nat
+    // arithmetic.
     var i = 1;
-    var pos = 0;
+    var pos : Nat64 = 0;
 
     while (i < blockIndex) {
-      let len = dataBlockSize(i);
-      dataBlocks[i] := VarArray.tabulate(len, func i = ?generator(pos + i));
-      pos += len;
+      let db = VarArray.repeat<?T>(null, dataBlockSize(i));
+      for (j in db.keys()) {
+        db[j] := ?generator(pos.toNat());
+        pos +%= 1
+      };
+      dataBlocks[i] := db;
       i += 1
     };
     if (elementIndex != 0 and blockIndex < blocks) {
-      dataBlocks[i] := VarArray.tabulate(
-        dataBlockSize(blockIndex),
-        func i = if (i < elementIndex) ?generator(pos + i) else null
-      )
+      let db = VarArray.repeat<?T>(null, dataBlockSize(blockIndex));
+      var j : Nat64 = 0;
+      let stop = Nat64.fromIntWrap(elementIndex);
+      while (j < stop) {
+        db[j.toNat()] := ?generator(pos.toNat());
+        j +%= 1;
+        pos +%= 1
+      };
+      dataBlocks[i] := db
     };
 
     {
@@ -449,24 +534,31 @@ module {
   ///
   /// Space: O(number of elements in list)
   public func flatten<T>(self : List<List<T>>) : List<T> {
-    var sz = 0;
-    forEach(self, func(sublist) = sz += size(sublist));
+    let result = empty<T>();
+    // local insertion point, see nextOutBlock
+    var out : [var ?T] = [var];
+    var e : Nat64 = 0;
+    var outSize : Nat64 = 0;
 
-    let result = repeatInternal<T>(null, sz);
-    result.blockIndex := 1;
-    result.elementIndex := 0;
+    let blocks = self.blocks;
+    let blockCount = blocks.size();
+    var i = 1;
+    label l while (i < blockCount) {
+      for (slot in blocks[i].values()) {
+        switch (slot) {
+          case (?sublist) {
+            let (o, e1, s1) = copyOut(result, sublist, out, e, outSize);
+            out := o;
+            e := e1;
+            outSize := s1
+          };
+          case null break l
+        }
+      };
+      i += 1
+    };
 
-    forEach(
-      self,
-      func(sublist) {
-        forEach(
-          sublist,
-          func(item) {
-            add(result, item)
-          }
-        )
-      }
-    );
+    finishOut(result, e, outSize);
     result
   };
 
@@ -489,10 +581,17 @@ module {
   public func join<T>(self : Types.Iter<List<T>>) : List<T> {
     // ignore-self-type-check
     let result = empty<T>();
+    // local insertion point, see nextOutBlock
+    var out : [var ?T] = [var];
+    var e : Nat64 = 0;
+    var outSize : Nat64 = 0;
     for (list in self) {
-      reserve(result, size(list));
-      forEach(list, func item = addUnsafe(result, item))
+      let (o, e1, s1) = copyOut(result, list, out, e, outSize);
+      out := o;
+      e := e1;
+      outSize := s1
     };
+    finishOut(result, e, outSize);
     result
   };
 
@@ -511,6 +610,9 @@ module {
   ///
   /// Space: `O(size)`
   public func clone<T>(self : List<T>) : List<T> = {
+    // VarArray.clone initializes each copy without the write barrier that a
+    // copy loop would pay per element, which is faster even with a closure
+    // call per element
     var blocks = VarArray.tabulate(
       copyIndexBlockLength(self),
       func(i) = self.blocks[i].clone()
@@ -524,7 +626,10 @@ module {
   ///
   /// The elements mapped are those `list` has when `map` is called:
   /// elements that `f` adds to `list` are not mapped, and `map` traps with
-  /// "List shrunk during map" if `f` removes elements from `list`.
+  /// "List shrunk during map" if `f` leaves `list` with fewer elements.
+  /// If `f` removes elements and adds at least as many back, `map` may not
+  /// trap: the result is then a valid List, but whether its elements come
+  /// from before or after the change is unspecified.
   ///
   /// Example:
   /// ```motoko include=import
@@ -545,27 +650,39 @@ module {
     let endBlock = self.blockIndex;
     let endElement = self.elementIndex;
     let lastBlock = if (endElement == 0) endBlock - 1 : Nat else endBlock;
-    let blocksCount = copyIndexBlockLength(self);
-    let blocks = VarArray.repeat<[var ?R]>([var], blocksCount);
-
-    var i = 1;
-    while (i <= lastBlock) {
-      let oldBlock = self.blocks[i];
-      let newBlock = VarArray.repeat<?R>(null, oldBlock.size());
-      blocks[i] := newBlock;
-      let stop = if (i == endBlock) endElement else oldBlock.size();
-      var j = 0;
-
-      while (j < stop) {
-        switch (oldBlock[j]) {
-          case (?item) newBlock[j] := ?f(item);
-          // `f` removed elements from `self`
-          case null Prim.trap "List shrunk during map"
-        };
-        j += 1
-      };
-      i += 1
-    };
+    let oldBlocks = self.blocks;
+    let oldSize = size(self);
+    // Building each data block with VarArray.tabulate avoids the write
+    // barrier that a store per element would pay, which costs more than
+    // the closure call per element. Only the last data block, in use up to
+    // endElement, needs a bound check per element.
+    let blocks = VarArray.tabulate(
+      copyIndexBlockLength(self),
+      func(i : Nat) : [var ?R] {
+        if (i == 0 or i > lastBlock) return [var];
+        let oldBlock = oldBlocks[i];
+        if (i < endBlock) VarArray.tabulate(
+          oldBlock.size(),
+          func j = switch (oldBlock[j]) {
+            case (?item) ?f(item);
+            // `f` removed elements from `self`
+            case null Prim.trap "List shrunk during map"
+          }
+        ) else VarArray.tabulate(
+          oldBlock.size(),
+          func j = if (j < endElement) switch (oldBlock[j]) {
+            case (?item) ?f(item);
+            case null Prim.trap "List shrunk during map"
+          } else null
+        )
+      }
+    );
+    // `f` removed elements that were already mapped, for example with clear.
+    // Or `f` removed elements and added them back after a shrink of the
+    // index block: the data blocks it freed stay empty in `oldBlocks`, so
+    // the result would miss them. Allocated data blocks are a prefix of the
+    // index block, so a freed block up to lastBlock leaves lastBlock empty.
+    if (size(self) < oldSize or (lastBlock > 0 and oldBlocks[lastBlock].size() == 0)) Prim.trap "List shrunk during map";
 
     {
       var blocks = blocks;
@@ -632,30 +749,47 @@ module {
     let endBlock = self.blockIndex;
     let endElement = self.elementIndex;
     let lastBlock = if (endElement == 0) endBlock - 1 : Nat else endBlock;
-    let blocksCount = copyIndexBlockLength(self);
-    let blocks = VarArray.repeat<[var ?R]>([var], blocksCount);
+    let blocks = VarArray.repeat<[var ?R]>([var], copyIndexBlockLength(self));
+    let oldBlocks = self.blocks;
+    let oldSize = size(self);
 
-    var index = 0;
+    // the running index is Nat64, see nextIndexOf
+    var index : Nat64 = 0;
 
     var i = 1;
     while (i <= lastBlock) {
-      let oldBlock = self.blocks[i];
+      let oldBlock = oldBlocks[i];
       let newBlock = VarArray.repeat<?R>(null, oldBlock.size());
       blocks[i] := newBlock;
-      let stop = if (i == endBlock) endElement else oldBlock.size();
-      var j = 0;
-
-      while (j < stop) {
-        switch (oldBlock[j]) {
-          case (?item) newBlock[j] := ?f(item, index);
-          // `f` removed elements from `self`
-          case null Prim.trap "List shrunk during mapEntries"
-        };
-        j += 1;
-        index += 1
+      if (i < endBlock) {
+        // a full data block
+        for (j in oldBlock.keys()) {
+          switch (oldBlock[j]) {
+            case (?item) newBlock[j] := ?f(item, index.toNat());
+            // `f` removed elements from `self`
+            case null Prim.trap "List shrunk during mapEntries"
+          };
+          index +%= 1
+        }
+      } else {
+        // the last data block, in use up to endElement; `f` may have freed it
+        if (oldBlock.size() == 0) Prim.trap "List shrunk during mapEntries";
+        var j : Nat64 = 0;
+        let stop = Nat64.fromIntWrap(endElement);
+        while (j < stop) {
+          let k = j.toNat();
+          switch (oldBlock[k]) {
+            case (?item) newBlock[k] := ?f(item, index.toNat());
+            case null Prim.trap "List shrunk during mapEntries"
+          };
+          j +%= 1;
+          index +%= 1
+        }
       };
       i += 1
     };
+    // `f` removed elements that were already mapped, see map
+    if (size(self) < oldSize or (lastBlock > 0 and oldBlocks[lastBlock].size() == 0)) Prim.trap "List shrunk during mapEntries";
 
     {
       var blocks = blocks;
@@ -696,37 +830,47 @@ module {
     let endBlock = self.blockIndex;
     let endElement = self.elementIndex;
     let lastBlock = if (endElement == 0) endBlock - 1 : Nat else endBlock;
-    let blocksCount = copyIndexBlockLength(self);
-    let blocks = VarArray.repeat<[var ?R]>([var], blocksCount);
+    let oldBlocks = self.blocks;
+    let oldSize = size(self);
 
-    var i = 1;
-    while (i <= lastBlock) {
-      let oldBlock = self.blocks[i];
-      let newBlock = VarArray.repeat<?R>(null, oldBlock.size());
-      blocks[i] := newBlock;
-      let stop = if (i == endBlock) endElement else oldBlock.size();
-      var j = 0;
-
-      while (j < stop) {
-        switch (oldBlock[j]) {
-          case (?item) newBlock[j] := switch (f(item)) {
-            case (#ok x) ?x;
-            case (#err e) switch (error) {
-              case (null) {
+    // data blocks are built with VarArray.tabulate, see map
+    let blocks = VarArray.tabulate(
+      copyIndexBlockLength(self),
+      func(i : Nat) : [var ?R] {
+        if (i == 0 or i > lastBlock) return [var];
+        let oldBlock = oldBlocks[i];
+        if (i < endBlock) VarArray.tabulate(
+          oldBlock.size(),
+          func j = switch (oldBlock[j]) {
+            case (?item) switch (f(item)) {
+              case (#ok x) ?x;
+              case (#err e) {
                 // only the first error is kept
-                error := ?e;
+                if (Option.isNull(error)) error := ?e;
                 null
-              };
-              case (?_) null
-            }
-          };
-          // `f` removed elements from `self`
-          case null Prim.trap "List shrunk during mapResult"
-        };
-        j += 1
-      };
-      i += 1
-    };
+              }
+            };
+            // `f` removed elements from `self`
+            case null Prim.trap "List shrunk during mapResult"
+          }
+        ) else VarArray.tabulate(
+          oldBlock.size(),
+          func j = if (j < endElement) switch (oldBlock[j]) {
+            case (?item) switch (f(item)) {
+              case (#ok x) ?x;
+              case (#err e) {
+                // only the first error is kept
+                if (Option.isNull(error)) error := ?e;
+                null
+              }
+            };
+            case null Prim.trap "List shrunk during mapResult"
+          } else null
+        )
+      }
+    );
+    // `f` removed elements that were already mapped, see map
+    if (size(self) < oldSize or (lastBlock > 0 and oldBlocks[lastBlock].size() == 0)) Prim.trap "List shrunk during mapResult";
 
     switch (error) {
       case (null) #ok {
@@ -754,27 +898,34 @@ module {
   /// *Runtime and space assumes that `predicate` runs in `O(1)` time and space.
   public func filter<T>(self : List<T>, predicate : T -> Bool) : List<T> {
     let filtered = empty<T>();
+    // local insertion point, see nextOutBlock
+    var out : [var ?T] = [var];
+    var e : Nat64 = 0;
+    var outSize : Nat64 = 0;
 
     let blocks = self.blocks;
     let blockCount = blocks.size();
-
     var i = 1;
-    while (i < blockCount) {
-      let db = blocks[i];
-      let sz = db.size();
-      if (sz == 0) return filtered;
-
-      var j = 0;
-      while (j < sz) {
-        switch (db[j]) {
-          case (?x) if (predicate(x)) add(filtered, x);
-          case null return filtered
-        };
-        j += 1
+    label l while (i < blockCount) {
+      for (slot in blocks[i].values()) {
+        switch (slot) {
+          case (?x) if (predicate(x)) {
+            if (e == outSize) {
+              out := nextOutBlock(filtered, outSize);
+              outSize := Nat64.fromIntWrap(out.size());
+              e := 0
+            };
+            // the stored option is reused as is
+            out[e.toNat()] := slot;
+            e +%= 1
+          };
+          case null break l
+        }
       };
       i += 1
     };
 
+    finishOut(filtered, e, outSize);
     filtered
   };
 
@@ -788,33 +939,66 @@ module {
   /// assert list.toArray() == [2, 4];
   /// ```
   ///
+  /// `predicate` must not access `list`. If it does, the behavior is
+  /// unspecified: reads may return any elements or trap, `put` may change
+  /// any elements or trap, and adding or removing elements may change any
+  /// elements or trap, in `predicate` or later in `retain`, for example with
+  /// "List changed during retain". The only guarantee: if nothing traps,
+  /// `list` is a valid List afterwards, and later operations on it work as
+  /// on any List.
+  ///
   /// Runtime: `O(size)`
   ///
   /// Space: `O(sqrt(size))` if the index block shrinks, otherwise `O(1)`
   public func retain<T>(self : List<T>, predicate : T -> Bool) {
-    self.blockIndex := 1;
-    self.elementIndex := 0;
-
+    // the end position, to detect a `predicate` that changes the List
+    let endBlock = self.blockIndex;
+    let endElement = self.elementIndex;
     let blocks = self.blocks;
     let blockCount = blocks.size();
 
+    // The kept elements are compacted to the front, in place: the write
+    // cursor (wb, we) in data block `out` never passes the read position,
+    // so every block it moves to is already allocated.
+    var wb = 1;
+    var out : [var ?T] = if (blockCount > 1) blocks[1] else [var];
+    var we : Nat64 = 0;
+    var outSize = Nat64.fromIntWrap(out.size());
+
     var i = 1;
     label l while (i < blockCount) {
-      let db = blocks[i];
-      let sz = db.size();
-      if (sz == 0) break l;
-
-      var j = 0;
-      while (j < sz) {
-        switch (db[j]) {
-          case (?x) if (predicate(x)) addUnsafe(self, x);
+      for (slot in blocks[i].values()) {
+        switch (slot) {
+          case (?x) if (predicate(x)) {
+            if (we == outSize) {
+              wb += 1;
+              out := blocks[wb];
+              outSize := Nat64.fromIntWrap(out.size());
+              // a data block that `predicate` freed
+              if (outSize == 0) Prim.trap "List changed during retain";
+              we := 0
+            };
+            out[we.toNat()] := slot;
+            we +%= 1
+          };
           case null break l
-        };
-        j += 1
+        }
       };
       i += 1
     };
 
+    // The write cursor is local, so a List that `predicate` changed could be
+    // left invalid. It is valid if its end is back where it was and the
+    // write cursor is not past that end: the List as `predicate` left it
+    // holds elements up to that end, and the loop writes only elements.
+    // The cursor passes the end when the loop reads and keeps elements that
+    // `predicate` added past the end and later removed. A replaced index
+    // block, as after a clear and a refill, also traps, because the kept
+    // elements are then in detached data blocks.
+    let pastEnd = wb > endBlock or (wb == endBlock and we.toNat() > endElement);
+    if (pastEnd or changedSince(self, blocks, endBlock, endElement)) Prim.trap "List changed during retain";
+    setInsertionPoint(self, wb, we, outSize);
+    // clears the slots after the kept elements and shrinks the index block
     truncate(self, size(self))
   };
 
@@ -835,30 +1019,36 @@ module {
   /// *Runtime and space assumes that `f` runs in `O(1)` time and space.
   public func filterMap<T, R>(self : List<T>, f : T -> ?R) : List<R> {
     let filtered = empty<R>();
+    // local insertion point, see nextOutBlock
+    var out : [var ?R] = [var];
+    var e : Nat64 = 0;
+    var outSize : Nat64 = 0;
 
     let blocks = self.blocks;
     let blockCount = blocks.size();
-
     var i = 1;
-    while (i < blockCount) {
-      let db = blocks[i];
-      let sz = db.size();
-      if (sz == 0) return filtered;
-
-      var j = 0;
-      while (j < sz) {
-        switch (db[j]) {
+    label l while (i < blockCount) {
+      for (slot in blocks[i].values()) {
+        switch (slot) {
           case (?x) switch (f(x)) {
-            case (?y) add(filtered, y);
+            case (?y) {
+              if (e == outSize) {
+                out := nextOutBlock(filtered, outSize);
+                outSize := Nat64.fromIntWrap(out.size());
+                e := 0
+              };
+              out[e.toNat()] := ?y;
+              e +%= 1
+            };
             case null {}
           };
-          case null return filtered
-        };
-        j += 1
+          case null break l
+        }
       };
       i += 1
     };
 
+    finishOut(filtered, e, outSize);
     filtered
   };
 
@@ -880,27 +1070,33 @@ module {
   /// *Runtime and space assumes that `k` runs in O(1) time and space.
   public func flatMap<T, R>(self : List<T>, k : T -> Types.Iter<R>) : List<R> {
     let result = empty<R>();
+    // local insertion point, see nextOutBlock
+    var out : [var ?R] = [var];
+    var e : Nat64 = 0;
+    var outSize : Nat64 = 0;
 
     let blocks = self.blocks;
     let blockCount = blocks.size();
-
     var i = 1;
-    while (i < blockCount) {
-      let db = blocks[i];
-      let sz = db.size();
-      if (sz == 0) return result;
-
-      var j = 0;
-      while (j < sz) {
-        switch (db[j]) {
-          case (?x) for (y in k(x)) add(result, y);
-          case _ return result
-        };
-        j += 1
+    label l while (i < blockCount) {
+      for (slot in blocks[i].values()) {
+        switch (slot) {
+          case (?x) for (y in k(x)) {
+            if (e == outSize) {
+              out := nextOutBlock(result, outSize);
+              outSize := Nat64.fromIntWrap(out.size());
+              e := 0
+            };
+            out[e.toNat()] := ?y;
+            e +%= 1
+          };
+          case null break l
+        }
       };
       i += 1
     };
 
+    finishOut(result, e, outSize);
     result
   };
 
@@ -1077,18 +1273,97 @@ module {
     self.elementIndex := elementIndex.toNat()
   };
 
-  // Add an element without checking and resizing the List
-  private func addUnsafe<T>(list : List<T>, element : T) {
-    var elementIndex = list.elementIndex;
-    let lastDataBlock = list.blocks[list.blockIndex];
-    lastDataBlock[elementIndex] := ?element;
+  // Local insertion point. A function that appends many elements to a
+  // List it has just created (filter, filterMap, flatMap, fromIter,
+  // fromPure, flatten, join) keeps the insertion point in locals instead
+  // of calling add per element: the current data block `out`, the
+  // position `e` in it and its size `outSize`, all Nat64 so that the
+  // fast path runs without bignum-capable Nat arithmetic. `out = [var]`
+  // and `e = outSize = 0` stand for the insertion point of an empty List.
+  // The List's fields are only updated when a data block is full
+  // (nextOutBlock) and at the end (finishOut); the List's elementIndex
+  // stays 0 in between.
 
-    elementIndex += 1;
-    if (elementIndex == lastDataBlock.size()) {
-      elementIndex := 0;
-      list.blockIndex += 1
+  // Moves the insertion point of `list` past the full data block of size
+  // `filled` (no block when `filled == 0`) and returns the next data
+  // block, allocating it and growing the index block as add does.
+  func nextOutBlock<T>(list : List<T>, filled : Nat64) : [var ?T] {
+    if (filled != 0) list.blockIndex += 1;
+    growIndexBlockIfNeeded(list);
+    let blocks = list.blocks;
+    let blockIndex = list.blockIndex;
+    if (blocks[blockIndex].size() == 0) {
+      blocks[blockIndex] := VarArray.repeat(null, dataBlockSize(blockIndex))
     };
-    list.elementIndex := elementIndex
+    blocks[blockIndex]
+  };
+
+  // Stores the local insertion point (position `e` in a data block of size
+  // `outSize`) back into `list`.
+  func finishOut<T>(list : List<T>, e : Nat64, outSize : Nat64) {
+    if (outSize == 0) return; // nothing was written
+    if (e == outSize) {
+      list.blockIndex += 1;
+      list.elementIndex := 0
+    } else list.elementIndex := e.toNat()
+  };
+
+  // Appends all elements of `source` to `list` through the local
+  // insertion point (out, e, outSize) and returns the updated one.
+  func copyOut<T>(list : List<T>, source : List<T>, out0 : [var ?T], e0 : Nat64, outSize0 : Nat64) : ([var ?T], Nat64, Nat64) {
+    var out = out0;
+    var e = e0;
+    var outSize = outSize0;
+    let blocks = source.blocks;
+    let blockCount = blocks.size();
+    var i = 1;
+    label l while (i < blockCount) {
+      for (slot in blocks[i].values()) {
+        switch (slot) {
+          case (?_) {
+            if (e == outSize) {
+              out := nextOutBlock(list, outSize);
+              outSize := Nat64.fromIntWrap(out.size());
+              e := 0
+            };
+            out[e.toNat()] := slot;
+            e +%= 1
+          };
+          case null break l
+        }
+      };
+      i += 1
+    };
+    (out, e, outSize)
+  };
+
+  // Whether `list` no longer ends at (`endBlock`, `endElement`), or its
+  // index block is no longer `blocks`, as after a clear and a refill to the
+  // same size. Arrays have no reference equality: data block 1, of size 1,
+  // is stored in slot 0 of `blocks`, which always holds an empty data
+  // block, and slot 0 is read back through `list`. Nothing is allocated.
+  func changedSince<T>(list : List<T>, blocks : [var [var ?T]], endBlock : Nat, endElement : Nat) : Bool {
+    if (list.blockIndex != endBlock or list.elementIndex != endElement) return true;
+    // data block 1 holds the first element: when it is missing or
+    // unallocated, the List was empty and no callback ran
+    if (blocks.size() < 2 or blocks[1].size() == 0) return false;
+    let empty = blocks[0];
+    blocks[0] := blocks[1];
+    let replaced = list.blocks[0].size() != 1;
+    blocks[0] := empty;
+    replaced
+  };
+
+  // Sets the insertion point of `list` to position `e` of data block `b`
+  // of size `outSize`, moving past the block when it is full.
+  func setInsertionPoint<T>(list : List<T>, b : Nat, e : Nat64, outSize : Nat64) {
+    if (e == outSize and outSize != 0) {
+      list.blockIndex := b + 1;
+      list.elementIndex := 0
+    } else {
+      list.blockIndex := b;
+      list.elementIndex := e.toNat()
+    }
   };
 
   /// Removes and returns the last item in the list or `null` if
@@ -1430,6 +1705,14 @@ module {
   /// assert list.equal(List.fromArray<Nat>([1, 2, 3]), Nat.equal);
   /// ```
   ///
+  /// `equal` must not access `list`. If it does, the behavior is
+  /// unspecified: reads may return any elements or trap, `put` may change
+  /// any elements or trap, and adding or removing elements may change any
+  /// elements or trap, in `equal` or later in `deduplicate`, for example with
+  /// "List changed during deduplicate". The only guarantee: if nothing traps,
+  /// `list` is a valid List afterwards, and later operations on it work as
+  /// on any List.
+  ///
   /// Runtime: O(size)
   ///
   /// Space: `O(sqrt(size))` if the index block shrinks, otherwise `O(1)`
@@ -1438,35 +1721,50 @@ module {
       case (?x) x;
       case _ return
     };
-
-    self.blockIndex := 1;
-    self.elementIndex := 0;
-
-    addUnsafe(self, prev);
+    // the end position, to detect an `equal` that changes the List
+    let endBlock = self.blockIndex;
+    let endElement = self.elementIndex;
 
     let blocks = self.blocks;
     let blockCount = blocks.size();
 
+    // The kept elements are compacted to the front, in place, as in
+    // retain. The first element stays; block 1 holds only it.
+    var wb = 1;
+    var out : [var ?T] = blocks[1];
+    var we : Nat64 = 1;
+    var outSize : Nat64 = 1;
+
     var i = 2;
     label l while (i < blockCount) {
-      let db = blocks[i];
-      let sz = db.size();
-      if (sz == 0) break l;
-
-      var j = 0;
-      while (j < sz) {
-        switch (db[j]) {
+      for (slot in blocks[i].values()) {
+        switch (slot) {
           case (?x) {
-            if (not equal(x, prev)) addUnsafe(self, x);
+            if (not equal(x, prev)) {
+              if (we == outSize) {
+                wb += 1;
+                out := blocks[wb];
+                outSize := Nat64.fromIntWrap(out.size());
+                // a data block that `equal` freed
+                if (outSize == 0) Prim.trap "List changed during deduplicate";
+                we := 0
+              };
+              out[we.toNat()] := slot;
+              we +%= 1
+            };
             prev := x
           };
           case null break l
-        };
-        j += 1
+        }
       };
       i += 1
     };
 
+    // a List that `equal` changed could be left invalid, see retain
+    let pastEnd = wb > endBlock or (wb == endBlock and we.toNat() > endElement);
+    if (pastEnd or changedSince(self, blocks, endBlock, endElement)) Prim.trap "List changed during deduplicate";
+    setInsertionPoint(self, wb, we, outSize);
+    // clears the slots after the kept elements and shrinks the index block
     truncate(self, size(self))
   };
 
@@ -2200,7 +2498,20 @@ module {
   /// Space: `O(size)`
   public func fromIter<T>(iter : Types.Iter<T>) : List<T> {
     let list = empty<T>();
-    for (element in iter) add(list, element);
+    // local insertion point, see nextOutBlock
+    var out : [var ?T] = [var];
+    var e : Nat64 = 0;
+    var outSize : Nat64 = 0;
+    for (element in iter) {
+      if (e == outSize) {
+        out := nextOutBlock(list, outSize);
+        outSize := Nat64.fromIntWrap(out.size());
+        e := 0
+      };
+      out[e.toNat()] := ?element;
+      e +%= 1
+    };
+    finishOut(list, e, outSize);
     list
   };
 
@@ -2243,33 +2554,46 @@ module {
   /// Space: `O(size(added))`
   public func append<T>(self : List<T>, added : List<T>) {
     let count = size(added);
+    if (count == 0) return;
     reserve(self, count);
 
-    // Copy exactly `count` elements: when `added` is `self`, the copies
-    // written at the end must not be read again. The blocks are read after
-    // reserve, which may have replaced the index block.
-    var remaining = count;
-    let blocks = added.blocks;
-    let blockCount = blocks.size();
+    // Copy exactly `count` elements, so that appending a list to itself
+    // copies it once. The source is read after reserve, which may have
+    // replaced the index block of `self`, and so of `added` if they are
+    // the same List. The write cursor (wb, we) moves through the data
+    // blocks that reserve allocated.
+    let source = added.blocks;
+    let blocks = self.blocks;
+    var wb = self.blockIndex;
+    var out = blocks[wb];
+    var we = Nat64.fromIntWrap(self.elementIndex);
+    var outSize = Nat64.fromIntWrap(out.size());
+    var remaining = Nat64.fromIntWrap(count);
 
     var i = 1;
-    while (i < blockCount) {
-      let db = blocks[i];
-      let sz = db.size();
-      if (sz == 0) return;
-
-      var j = 0;
-      while (j < sz) {
-        if (remaining == 0) return;
-        switch (db[j]) {
-          case (?x) addUnsafe(self, x);
-          case null return
-        };
-        remaining -= 1;
-        j += 1
+    label l while (true) {
+      for (slot in source[i].values()) {
+        if (remaining == 0) break l;
+        switch (slot) {
+          case (?_) {
+            if (we == outSize) {
+              wb += 1;
+              out := blocks[wb];
+              outSize := Nat64.fromIntWrap(out.size());
+              we := 0
+            };
+            out[we.toNat()] := slot;
+            we +%= 1;
+            remaining -%= 1
+          };
+          case null Prim.trap INTERNAL_ERROR
+        }
       };
+      if (remaining == 0) break l;
       i += 1
-    }
+    };
+
+    setInsertionPoint(self, wb, we, outSize)
   };
 
   /// Adds all elements from the provided iterator to the end of the list.
@@ -2338,20 +2662,23 @@ module {
     let blocks = newIndexBlockLength(Nat.toNat32(if (elementIndex == 0) { blockIndex - 1 } else blockIndex));
     let dataBlocks = VarArray.repeat<[var ?T]>([var], blocks);
 
+    // One pass over the source with the array iterator, which the compiler
+    // turns into a plain loop, opening a null-filled data block whenever
+    // the current one is full. Positions are Nat64, see nextIndexOf.
     var i = 1;
-    var pos = 0;
-
-    while (i < blockIndex) {
-      let len = dataBlockSize(i);
-      dataBlocks[i] := VarArray.tabulate(len, func i = ?array[pos + i]);
-      pos += len;
-      i += 1
-    };
-    if (elementIndex != 0 and blockIndex < blocks) {
-      dataBlocks[i] := VarArray.tabulate(
-        dataBlockSize(i),
-        func i = if (i < elementIndex) ?array[pos + i] else null
-      )
+    var db : [var ?T] = [var];
+    var j : Nat64 = 0;
+    var sz : Nat64 = 0;
+    for (x in array.values()) {
+      if (j == sz) {
+        db := VarArray.repeat(null, dataBlockSize(i));
+        dataBlocks[i] := db;
+        i += 1;
+        j := 0;
+        sz := Nat64.fromIntWrap(db.size())
+      };
+      db[j.toNat()] := ?x;
+      j +%= 1
     };
 
     {
@@ -2425,29 +2752,21 @@ module {
     let blocks = newIndexBlockLength(Nat.toNat32(if (elementIndex == 0) { blockIndex - 1 } else blockIndex));
     let dataBlocks = VarArray.repeat<[var ?T]>([var], blocks);
 
-    func makeBlock(array : [var T], p : Nat, len : Nat, fill : Nat) : [var ?T] {
-      let block = VarArray.repeat<?T>(null, len);
-      var j = 0;
-      var pos = p;
-      while (j < fill) {
-        block[j] := ?array[pos];
-        j += 1;
-        pos += 1
-      };
-      block
-    };
-
+    // same as fromArray
     var i = 1;
-    var pos = 0;
-
-    while (i < blockIndex) {
-      let len = dataBlockSize(i);
-      dataBlocks[i] := makeBlock(array, pos, len, len);
-      pos += len;
-      i += 1
-    };
-    if (elementIndex != 0) {
-      dataBlocks[i] := makeBlock(array, pos, dataBlockSize(i), elementIndex)
+    var db : [var ?T] = [var];
+    var j : Nat64 = 0;
+    var sz : Nat64 = 0;
+    for (x in array.values()) {
+      if (j == sz) {
+        db := VarArray.repeat(null, dataBlockSize(i));
+        dataBlocks[i] := db;
+        i += 1;
+        j := 0;
+        sz := Nat64.fromIntWrap(db.size())
+      };
+      db[j.toNat()] := ?x;
+      j +%= 1
     };
 
     {
@@ -3370,35 +3689,33 @@ module {
 
     let blocks = self.blocks;
     let blockCount = blocks.size();
+    let rblocks = rlist.blocks;
 
+    // back cursor into rlist; Nat64 position, see nextIndexOf
     var blockIndexBack = rlist.blockIndex;
-    var elementIndexBack = rlist.elementIndex;
-    var dbBack : [var ?T] = if (blockIndexBack < rlist.blocks.size()) {
-      rlist.blocks[blockIndexBack]
+    var elementIndexBack = Nat64.fromIntWrap(rlist.elementIndex);
+    var dbBack : [var ?T] = if (blockIndexBack < rblocks.size()) {
+      rblocks[blockIndexBack]
     } else { [var] };
 
+    // the array iterator compiles to a plain loop; the copy ends when the
+    // back cursor reaches the front of rlist
     var i = 1;
     while (i < blockCount) {
-      let db = blocks[i];
-      let sz = db.size();
-      if (sz == 0) return rlist;
-
-      var j = 0;
-      while (j < sz) {
+      for (slot in blocks[i].values()) {
         if (elementIndexBack == 0) {
           blockIndexBack -= 1;
           if (blockIndexBack == 0) return rlist;
-          dbBack := rlist.blocks[blockIndexBack];
-          elementIndexBack := dbBack.size() - 1
+          dbBack := rblocks[blockIndexBack];
+          elementIndexBack := Nat64.fromIntWrap(dbBack.size()) -% 1
         } else {
-          elementIndexBack -= 1
+          elementIndexBack -%= 1
         };
-
-        dbBack[elementIndexBack] := db[j];
-        j += 1
+        dbBack[elementIndexBack.toNat()] := slot
       };
       i += 1
     };
+
     rlist
   };
 
