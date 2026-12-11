@@ -226,8 +226,8 @@ module {
   /// with `k` elements appended takes O(size + k * log(k)). A few sorted arrays joined together
   /// are also sorted faster than an array in random order.
   ///
-  /// Space: O(size). O(1) for an array that is already sorted, or in descending order,
-  /// and O(k) for a sorted array with `k` elements appended.
+  /// Space: O(size). O(1) for an array of more than 16 elements that is already sorted, or in
+  /// descending order, and O(k) for a sorted array with `k` elements appended.
   /// *Runtime and space assumes that `compare` runs in O(1) time and space.
   public func sortInPlace<T>(self : [var T], compare : (implicit : (T, T) -> Order.Order)) : () {
     MergeSort.sortInPlace(self, Prim.natToNat32(self.size()), compare)
