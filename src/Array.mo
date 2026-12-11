@@ -14,10 +14,10 @@
 /// ```
 
 import Order "Order";
-import VarArray "VarArray";
 import Option "Option";
 import Types "Types";
 import Prim "mo:⛔";
+import MergeSort "internal/MergeSort";
 
 module {
 
@@ -225,14 +225,16 @@ module {
   /// let sorted = array.sort();
   /// assert sorted == [2, 4, 6];
   /// ```
-  /// Runtime: O(size * log(size))
+  /// Runtime: O(size * log(size)). Input that is largely in order is sorted faster: an array
+  /// that is already sorted, or in descending order, takes O(size), and a sorted array
+  /// with `k` elements appended takes O(size + k * log(k)). A few sorted arrays joined together
+  /// are also sorted faster than an array in random order.
   ///
-  /// Space: O(size)
+  /// Space: O(size), or O(1) for an array of more than 16 elements that is already sorted:
+  /// it is returned without a copy.
   /// *Runtime and space assumes that `compare` runs in O(1) time and space.
   public func sort<T>(self : [T], compare : (implicit : (T, T) -> Order.Order)) : [T] {
-    let varArray : [var T] = toVarArray(self);
-    varArray.sortInPlace(compare);
-    fromVarArray(varArray)
+    MergeSort.sortArray(self, compare)
   };
 
   /// Creates a new array by reversing the order of elements in `array`.

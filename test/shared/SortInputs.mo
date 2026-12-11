@@ -1,8 +1,9 @@
-// Inputs for the sort tests of Array and VarArray: sizes on both sides of
-// 8, 16 and 64, and shapes that are partly in order, so that a sort that
-// changes strategy with the size or the order of its input is tested on
-// every side. Each shape is tried at each size; test/Sort.test.mo checks
-// stability and many more shapes across all the sorts.
+// Inputs for the sort tests of Array and VarArray, chosen so that every
+// path of the sort runs: insertion sort up to 8 elements, merge sort alone
+// up to 16, a run at the start up to 63, runs anywhere from 64 on (runs
+// and the other terms are defined in the glossary of MergeSort.mo). Each
+// shape is tried at each size; test/Sort.test.mo checks stability and many
+// more shapes across all the sorts.
 
 import Array "../../src/Array";
 import VarArray "../../src/VarArray";
