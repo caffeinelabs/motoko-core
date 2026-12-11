@@ -8,15 +8,14 @@ import PRNG "../src/internal/PRNG";
 
 module {
   public func init() : Bench.V1 {
-    let description = "`VarArray.sortInPlace` on the inputs that cost it the most, records sorted by `Nat.compare` on their `key` field. Random keys; the worst case of the top-down merge sort, where every merge alternates between its halves to the end and every leaf of at most 8 elements is reversed; sorted runs one element shorter than the runs a natural merge sort would keep (`max(9, n / 4) - 1` below 64 elements, `max(32, n / 8) - 1` below 8,192, and `n / log2(n) - 1` from 8,192 on, where log2(n) is the number of bits of n), which such a sort reads to the end of before it gives up on them; and four sorted blocks one after another. Up to 256 elements each cell sorts 1,000 different arrays, at 1,000 elements 10, at 100,000 one. Each cell sorts its own arrays, built before the measurement.";
+    let description = "`VarArray.sortInPlace` on the inputs that cost it the most, records sorted by `Nat.compare` on their `key` field. Random keys; the worst case of the top-down merge sort, where every merge alternates between its halves to the end and every leaf of at most 8 elements is reversed; sorted runs one element shorter than the runs the sort keeps (`max(9, n / 4) - 1` below 64 elements, `max(32, n / 8) - 1` below 8,192, and `n / log2(n) - 1` from 8,192 on, where log2(n) is the number of bits of n), which the look for runs reads to the end and gives up; and four sorted blocks one after another. Up to 256 elements each cell sorts 1,000 different arrays, at 1,000 elements 10, at 100,000 one. Each cell sorts its own arrays, built before the measurement.";
 
     let rng = PRNG.sfc64a();
     rng.init(0x5f5f_5f5f_5f5f_5f5f);
     func next() : Nat = (rng.next() >> 33).toNat();
 
-    // the length of the shortest run that a natural merge sort keeps:
-    // max(9, n / 4) below 64 elements, max(32, n / 8) below 8,192, and
-    // n / log2(n) from 8,192 on, log2(n) being the number of bits of n
+    // longRun, the length of the shortest run the sort keeps anywhere (see
+    // the glossary of src/internal/MergeSort.mo)
     func longRun(n : Nat) : Nat {
       if (n < 64) return Nat.max(9, n / 4);
       if (n < 8_192) return Nat.max(32, n / 8);
