@@ -4,6 +4,7 @@ import Array "../src/Array";
 import Int "../src/Int";
 import Iter "../src/Iter";
 import Nat "../src/Nat";
+import Runtime "../src/Runtime";
 import Text "../src/Text";
 import VarArray "../src/VarArray";
 import { Tuple2; Tuple3 } "../src/Tuples";
@@ -343,6 +344,11 @@ suite(
   }
 );
 
+// Iter.sort collects the elements into an array that starts with 16 slots
+// and doubles when full, sorts the collected elements in that array, and
+// iterates over them. test/Sort.test.mo checks that it returns the stable
+// sort, with as many comparisons as VarArray.sortInPlace, for many sizes
+// and shapes; these tests check what is particular to an iterator.
 suite(
   "sort",
   func() {
@@ -353,6 +359,83 @@ suite(
         let expected : [Nat] = [1, 2, 3, 4, 5];
         let actual = input.values().sort(Nat.compare).toArray();
         expect.array(actual, Nat.toText, Nat.equal).equal(expected)
+      }
+    );
+
+    test(
+      "empty and single element",
+      func() {
+        let empty = Iter.empty<Nat>().sort(Nat.compare);
+        expect.option(empty.next(), Nat.toText, Nat.equal).isNull();
+        let single = [7].values().sort(Nat.compare);
+        expect.option(single.next(), Nat.toText, Nat.equal).equal(?7);
+        expect.option(single.next(), Nat.toText, Nat.equal).isNull()
+      }
+    );
+
+    test(
+      "is stable at every size around where the collection array grows",
+      func() {
+        // (key, position) pairs sorted by key: equal keys keep their order
+        func byKey(a : (Nat, Nat), b : (Nat, Nat)) : { #less; #equal; #greater } = Nat.compare(a.0, b.0);
+        for (n in [2, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257].values()) {
+          let input : [(Nat, Nat)] = Array.tabulate(n, func i = ((i * 7) % 5, i));
+          let actual = input.values().sort(byKey).toArray();
+          // the stable sort, built by key: every position with key 0, then 1, ...
+          let byKeys : [[(Nat, Nat)]] = Array.tabulate(5, func key = input.filter(func(k, _) = k == key));
+          let expected = byKeys.flatten();
+          if (actual != expected) Runtime.trap("size " # n.toText() # ": " # debug_show actual)
+        }
+      }
+    );
+
+    test(
+      "reads the whole source when called, and nothing after its end",
+      func() {
+        for (n in [0, 1, 16, 17, 100].values()) {
+          var nextCalls = 0;
+          var i = 0;
+          let source = object {
+            public func next() : ?Nat {
+              nextCalls += 1;
+              if (i == n) return null;
+              i += 1;
+              ?((i * 7) % n)
+            }
+          };
+          let sorted = source.sort(Nat.compare);
+          // the elements and the null that ends them, before the result is used
+          if (nextCalls != n + 1) Runtime.trap("size " # n.toText() # ": " # nextCalls.toText() # " calls of next");
+          if (sorted.toArray().size() != n) Runtime.trap("size " # n.toText() # ": wrong number of elements");
+          if (nextCalls != n + 1) Runtime.trap("size " # n.toText() # ": the result read the source")
+        }
+      }
+    );
+
+    test(
+      "the result ends with null, and stays at null",
+      func() {
+        // 16 and 32 elements fill the collection array, 17 does not
+        for (n in [16, 17, 32].values()) {
+          let source : [Nat] = Array.tabulate(n, func i = (n - i : Nat));
+          let sorted = source.values().sort(Nat.compare);
+          for (i in Nat.range(1, n + 1)) {
+            expect.option(sorted.next(), Nat.toText, Nat.equal).equal(?i)
+          };
+          expect.option(sorted.next(), Nat.toText, Nat.equal).isNull();
+          expect.option(sorted.next(), Nat.toText, Nat.equal).isNull()
+        }
+      }
+    );
+
+    test(
+      "the result does not change when the source array changes later",
+      func() {
+        let source = [var 5, 3, 9, 1, 7];
+        let sorted = source.values().sort(Nat.compare);
+        source[0] := 100;
+        source[3] := 0;
+        expect.array(sorted.toArray(), Nat.toText, Nat.equal).equal([1, 3, 5, 7, 9])
       }
     )
   }

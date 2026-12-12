@@ -1589,7 +1589,10 @@ module {
   /// assert list.toArray() == [1, 2, 3];
   /// ```
   ///
-  /// Runtime: O(size * log(size))
+  /// Runtime: O(size * log(size)). Input that is largely in order is sorted faster: a list that
+  /// is already sorted, or in descending order, takes O(size), and a sorted list with
+  /// `k` elements added at the end takes O(size + k * log(k)). A few sorted lists joined together
+  /// are also sorted faster than a list in random order.
   ///
   /// Space: O(size)
   ///
@@ -1636,7 +1639,10 @@ module {
   /// assert sorted.toArray() == [1, 2, 3];
   /// ```
   ///
-  /// Runtime: O(size * log(size))
+  /// Runtime: O(size * log(size)). Input that is largely in order is sorted faster: a list that
+  /// is already sorted, or in descending order, takes O(size), and a sorted list with
+  /// `k` elements added at the end takes O(size + k * log(k)). A few sorted lists joined together
+  /// are also sorted faster than a list in random order.
   ///
   /// Space: O(size)
   ///
@@ -1675,9 +1681,9 @@ module {
     while (i < blockCount) {
       for (slot in blocks[i].values()) {
         switch (slot) {
-          case (?x) switch (compare(x, prev)) {
-            case (#greater or #equal) prev := x;
-            case (#less) return false
+          case (?x) switch (compare(prev, x)) {
+            case (#greater) return false;
+            case _ prev := x
           };
           case null return true
         }

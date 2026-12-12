@@ -6,6 +6,7 @@ import Char "../src/Char";
 import Nat "../src/Nat";
 import Text "../src/Text";
 import Suite "mo:matchers/Suite";
+import SortInputs "shared/SortInputs";
 import T "mo:matchers/Testable";
 import M "mo:matchers/Matchers";
 
@@ -794,4 +795,19 @@ let suite = Suite.suite(
   ]
 );
 
-Suite.run(suite)
+Suite.run(suite);
+
+// Array.sort on inputs that take every path of the sort, against a
+// reference sort: test/shared/SortInputs.mo
+Suite.run(
+  Suite.suite(
+    "Array.sort, every size path and shape",
+    SortInputs.inputs().map(
+      func(input : (Text, [Nat])) : Suite.Suite = Suite.test(
+        input.0,
+        input.1.sort(Nat.compare),
+        M.equals(T.array(T.natTestable, SortInputs.referenceSort(input.1)))
+      )
+    )
+  )
+)
