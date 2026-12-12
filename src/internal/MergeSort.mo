@@ -948,6 +948,14 @@ module {
       debug assert size >= 64;
       debug assert firstRun < size;
 
+      // The lengths below use the top bit to mark a stretch, so a piece must
+      // be shorter than 2^31. The merge sort alone has no such limit: it
+      // takes any size below 2^32, which the Nat32 size of every caller
+      // already enforces. An array this large is 16 GiB of pointers, so the
+      // check is for the day memory allows it; it costs about 7 instructions
+      // per sort of 64 elements or more.
+      if (size >= stretchBit) Prim.trap("MergeSort: cannot sort 2^31 or more elements");
+
       let (firstStart, firstLen) = Runs.nextRun(array, compare, size, longRun, 0 : Nat32, firstRun, firstDirection);
 
       if (firstLen == 0) {
@@ -957,9 +965,9 @@ module {
 
       // Piece i has lengths[i] & lengthMask elements and starts where piece
       // i - 1 ends. A stretch has the top bit of its length set (stretchBit),
-      // until sortStretches sorts it; a piece is shorter than 2^31, so the
-      // bit is free, and one array serves where two would cost a second
-      // allocation. Kept runs do not overlap and have at least longRun
+      // until sortStretches sorts it; a piece is shorter than 2^31 (checked
+      // above), so the bit is free, and one array serves where two would
+      // cost a second allocation. Kept runs do not overlap and have at least longRun
       // elements each, so there are at most size / longRun of them, with a
       // stretch before each and one at the end.
       let maxPieces = nat(2 *% (size / longRun) +% 1);
