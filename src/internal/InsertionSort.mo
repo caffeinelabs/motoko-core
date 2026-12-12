@@ -680,8 +680,8 @@ module {
   };
 
   // Sorts buffer[newFrom, newFrom + len) into dest[offset, offset + len),
-  // for mergeSortRec when its result goes to the buffer. `buffer` is only
-  // read. `len` must be 1 to 8.
+  // for mergeSortToBuffer in MergeSort.mo. `buffer` is only read. `len`
+  // must be 1 to 8.
   public func insertionSortSmallMove<T>(buffer : [var T], dest : [var T], compare : (T, T) -> Order.Order, newFrom : Nat32, len : Nat32, offset : Nat32) {
     debug assert len > 0;
     // Locals: a Nat32 parameter is masked at every use.

@@ -1130,7 +1130,9 @@ module {
     // naturalSort, from 64 elements on) is copied as it is: reversing it
     // would move its last group of equal elements away from the run that
     // follows, which the group can start. naturalSort would pass such a run
-    // on to sortPieces.
+    // on to sortPieces. Below 64 elements such a run is still reversed and
+    // its ties restored, then sorted again with the rest: at most 13 wasted
+    // comparisons on a rare input, not worth a branch on every sort.
     if (size >= 64) switch direction {
       case (#nonIncreasingTies) {
         let longRun = longRunFor(size);

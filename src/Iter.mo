@@ -813,7 +813,7 @@ module {
   /// O(size + k * log(k)).
   ///
   /// Space: O(size). Until its `next` returns `null`, the sorted iterator can hold memory
-  /// for up to twice `size` elements, and for at least 16. After that it holds none, unless
+  /// for up to twice `size` elements, and for at least 16 if there are any. After that it holds none, unless
   /// `size` is exactly a power of two from 16 up: then it holds `size` elements for as long
   /// as the iterator exists.
   ///
