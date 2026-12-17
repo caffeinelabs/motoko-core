@@ -158,21 +158,22 @@ suite(
     test(
       "from 8,192 elements on, runs of n / log2(n) are kept",
       func() {
-        // Sorted blocks of n / 12 elements: shorter than the eighth kept
-        // below 8,192 elements, at least n / log2(n) from 8,192 on, where
-        // log2(n) is the number of bits of n (14 at 8,192, 17 at 100,000).
-        // Every block is kept, and the last few elements are sorted alone:
+        // Sorted blocks of exactly n / log2(n) elements, the shortest run
+        // kept from 8,192 elements on, where log2(n) is the number of bits
+        // of n (14 at 8,192, 17 at 100,000): a longer shortest run would
+        // keep none of them. Every block is kept, and the last few elements
+        // are sorted alone:
         // n - 1 comparisons to find the runs, at most k * (log2(k) + 1) for
         // the k left over, and at most n per round of merges. A merge sort
         // of the whole array takes more.
         for (n in [8_192, 16_383, 100_000].values()) {
-          let block = n / 12;
+          let block = runThreshold(n);
           let keys = Array.tabulate(n, func i = i % block);
           let k = n % block;
           let p = n / block + (if (k > 0) 1 else 0);
           let bound = (n - 1 : Nat) + k * (log2(k) + 1) + n * log2(p);
           for ((name, result) in [("VarArray.sortInPlace", inPlace(keys)), ("Array.sort", array(keys))].values()) {
-            if (result > bound) Runtime.trap(name # ", blocks of n / 12, size " # n.toText() # ": " # result.toText() # " comparisons, more than " # bound.toText())
+            if (result > bound) Runtime.trap(name # ", blocks of n / log2(n), size " # n.toText() # ": " # result.toText() # " comparisons, more than " # bound.toText())
           }
         }
       }
