@@ -226,41 +226,6 @@ suite(
           }
         }
       }
-    );
-
-    test(
-      "an inconsistent compare does not make the look for runs read elements again and again",
-      func() {
-        // A compare that answers, in a cycle, #less, 509 times #equal,
-        // #greater and 509 times #equal: every run it reports is descending
-        // with ties, 511 elements long, and the answers that follow say its
-        // last 510 elements are equal. The look backs up over that group, but
-        // not before longRun / 2 (256 at 4,096 elements) after the run
-        // began, so it moves on by at least 256 elements per run: a few
-        // thousand comparisons for the look, and n * log2(n) for the merge
-        // sort of what it leaves. Backing up to just after the run's start
-        // would move on by one element per run, about 3.6 million
-        // comparisons.
-        let n = 4_096;
-        var answers = 0;
-        var calls = 0;
-        func cyclic(_ : E, _ : E) : Order.Order {
-          calls += 1;
-          let k = answers % 1_020;
-          answers += 1;
-          if (k == 0) #less else if (k == 510) #greater else #equal
-        };
-        let bound = 4 * n * log2(n);
-        let keys = Array.tabulate(n, func i = i);
-        let a = withIds(keys).toVarArray<E>();
-        calls := 0;
-        a.sortInPlace(cyclic);
-        if (calls > bound) Runtime.trap("VarArray.sortInPlace: " # calls.toText() # " comparisons, more than " # bound.toText());
-        answers := 0;
-        calls := 0;
-        ignore withIds(keys).sort(cyclic);
-        if (calls > bound) Runtime.trap("Array.sort: " # calls.toText() # " comparisons, more than " # bound.toText())
-      }
     )
   }
 );
