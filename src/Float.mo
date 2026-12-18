@@ -480,6 +480,9 @@ module {
   /// Determines whether `x` is equal to `y` within the defined tolerance of `epsilon`.
   /// The `epsilon` considers numerical erros, see comment above.
   /// Equivalent to `Float.abs(x - y) <= epsilon` for a non-negative epsilon.
+  /// It is not transitive: `x` can equal `y` and `y` equal `z` while `x` does not equal `z`.
+  /// So a comparison that answers `#equal` when it holds is not the total order that sorting,
+  /// `Map` and `Set` require: use `Float.compare` for them.
   ///
   /// Traps if `epsilon` is negative or `NaN`.
   ///

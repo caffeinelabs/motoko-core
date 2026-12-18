@@ -344,11 +344,11 @@ suite(
   }
 );
 
-// test/Sort.test.mo checks that Iter.sort returns the stable sort, with as
-// many comparisons as VarArray.sortInPlace, for many sizes and shapes; these
-// tests check what is particular to an iterator. The sizes are around powers
-// of two from 16 on, where an implementation that collects the elements into
-// an array of 16 slots, doubling when full, grows it.
+// Iter.sort collects the elements into an array that starts with 16 slots
+// and doubles when full, sorts the collected elements in that array, and
+// iterates over them. test/Sort.test.mo checks that it returns the stable
+// sort, with as many comparisons as VarArray.sortInPlace, for many sizes
+// and shapes; these tests check what is particular to an iterator.
 suite(
   "sort",
   func() {
@@ -374,7 +374,7 @@ suite(
     );
 
     test(
-      "is stable at every size around powers of two",
+      "is stable at every size around where the collection array grows",
       func() {
         // (key, position) pairs sorted by key: equal keys keep their order
         func byKey(a : (Nat, Nat), b : (Nat, Nat)) : { #less; #equal; #greater } = Nat.compare(a.0, b.0);
@@ -415,8 +415,7 @@ suite(
     test(
       "the result ends with null, and stays at null",
       func() {
-        // 16 and 32 elements fill a collection array of 16 slots that doubles,
-        // 17 does not
+        // 16 and 32 elements fill the collection array, 17 does not
         for (n in [16, 17, 32].values()) {
           let source : [Nat] = Array.tabulate(n, func i = (n - i : Nat));
           let sorted = source.values().sort(Nat.compare);

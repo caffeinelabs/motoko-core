@@ -30,12 +30,12 @@
 /// - combined using `concat`.
 
 import Prim "mo:prim";
+import MergeSort "internal/MergeSort";
 
 import Array "Array";
 import Order "Order";
 import Runtime "Runtime";
 import Types "Types";
-import VarArray "VarArray";
 
 module {
 
@@ -798,10 +798,85 @@ module {
   };
 
   /// Sorted iterator.  Will iterate over *all* elements to sort them, necessarily.
+  /// Sort is deterministic and stable.
+  ///
+  /// `compare` must be a total order: the same answer for the same two elements every time,
+  /// `compare(b, a)` the opposite of `compare(a, b)`, and transitive, for `#equal` as for
+  /// `#less`. Otherwise, for example for a comparison within a tolerance, the result holds
+  /// each element exactly once in an unspecified order, and the sort still takes
+  /// O(size * log(size)) comparisons.
+  ///
+  /// ```motoko include=import
+  /// import Nat "mo:core/Nat";
+  ///
+  /// let sorted = [3, 1, 2].values().sort();
+  /// assert sorted.toArray() == [1, 2, 3];
+  /// ```
+  ///
+  /// Runtime: O(size * log(size)), where `size` is the number of elements. Elements that come
+  /// largely in order are sorted faster: elements that are already sorted, or in descending
+  /// order, take O(size), and sorted elements followed by `k` others take
+  /// O(size + k * log(k)).
+  ///
+  /// Space: O(size). Until its `next` returns `null`, the sorted iterator can hold memory
+  /// for up to twice `size` elements, and for at least 16 if there are any. After that it holds none, unless
+  /// `size` is exactly a power of two from 16 up: then it holds `size` elements for as long
+  /// as the iterator exists.
+  ///
+  /// *Runtime and space assumes that `compare` runs in O(1) time and space.
   public func sort<T>(self : Iter<T>, compare : (implicit : (T, T) -> Order.Order)) : Iter<T> {
-    let array = toVarArray(self);
-    array.sortInPlace(compare);
-    fromVarArray(array)
+    // Collects the elements into a mutable array that doubles its capacity,
+    // then sorts the collected elements in place, in that array: fewer
+    // instructions and less memory than toVarArray, which links a node per
+    // element and then copies twice. The array may be up to twice as large
+    // as the number of elements, and has at least 16 slots. A partly filled
+    // array is let go when next returns null; an exactly full one, which
+    // has no spare slots, is iterated by its own values() and kept for as
+    // long as the iterator exists.
+    // The counts are Nat32: Nat arithmetic is a call per operation. The
+    // capacity doubles with a checked `*`, so it traps before a count could
+    // wrap, as MergeSort.sortInPlace, which takes a Nat32 size, would.
+    let ?firstValue = self.next() else return empty();
+    var buffer = Prim.Array_init(16, firstValue);
+    var capacity : Nat32 = 16;
+    var count : Nat32 = 1;
+    for (value in self) {
+      if (count == capacity) {
+        let old = buffer;
+        capacity := capacity * 2;
+        buffer := Prim.Array_init(Prim.nat32ToNat(capacity), firstValue);
+        var i : Nat32 = 0;
+        while (i < count) {
+          buffer[Prim.nat32ToNat(i)] := old[Prim.nat32ToNat(i)];
+          i +%= 1
+        }
+      };
+      buffer[Prim.nat32ToNat(count)] := value;
+      count +%= 1
+    };
+    MergeSort.sortInPlace(buffer, count, compare);
+    if (count == capacity) buffer.values() else prefixValues(buffer, count)
+  };
+
+  // An iterator over the first `size` elements of `array`. It is a separate
+  // function, so that Iter.sort pays nothing for it when the elements fill
+  // the array. Once the elements are used up, its next returns null and lets
+  // go of the array, which can be up to twice as large as they are. Letting go
+  // with the last element instead costs a comparison per element: 0.2-1.3%.
+  func prefixValues<T>(array : [var T], size : Nat32) : Iter<T> {
+    var rest = array;
+    var returned : Nat32 = 0; // the elements returned so far
+    object {
+      public func next() : ?T {
+        if (returned == size) {
+          if (rest.size() > 0) rest := [var];
+          return null
+        };
+        let value = rest[Prim.nat32ToNat(returned)];
+        returned +%= 1;
+        ?value
+      }
+    }
   };
 
   /// Creates an iterator that produces a given item a specified number of times.

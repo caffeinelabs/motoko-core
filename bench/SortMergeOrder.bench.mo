@@ -7,13 +7,14 @@ import VarArray "../src/VarArray";
 import PRNG "../src/internal/PRNG";
 
 // Sorted runs of very different lengths next to each other, where the
-// order in which a natural merge sort merges the runs it keeps matters
-// most: a long run among shorter ones, at the start or at the end, and runs
-// that halve or double in length. Runs of equal length are the control,
-// where every reasonable order costs the same.
+// order in which the sort merges its pieces (see the glossary of
+// src/internal/MergeSort.mo) matters most: a long run among shorter ones,
+// at the start or at the end, and runs that halve or double in length.
+// Runs of equal length are the control, where every reasonable order costs
+// the same.
 module {
   public func init() : Bench.V1 {
-    let description = "`VarArray.sortInPlace` on arrays made of sorted runs of different lengths, one after another, records sorted by `Nat.compare` on their `key` field. Each run holds random keys, sorted, so the runs interleave when merged. `n/2, then 4 × n/8`: a run of half the array followed by four runs of an eighth; `halving`: runs of n/2, n/4, n/8, n/16 and n/16; `doubling`: the same in reverse order. A sort that keeps runs of at least `max(32, n / 8)` elements, or `n / log2(n)` from 8,192 elements on (log2(n) being the number of bits of n, 17 at 100,000), keeps the runs of n/8 at every size here, and those of n/16 at 100,000 only. 100 arrays per cell at 256 elements, 10 at 1,000, one from 10,000.";
+    let description = "`VarArray.sortInPlace` on arrays made of sorted runs of different lengths, one after another, records sorted by `Nat.compare` on their `key` field. Each run holds random keys, sorted, so the runs interleave when merged. `n/2, then 4 × n/8`: a run of half the array followed by four runs of an eighth; `halving`: runs of n/2, n/4, n/8, n/16 and n/16; `doubling`: the same in reverse order. The runs of n/8 are kept at every size here; those of n/16 only at 100,000, where longRun (see the glossary of src/internal/MergeSort.mo) is 5,882, and not at 10,000, where it is 714. 100 arrays per cell at 256 elements, 10 at 1,000, one from 10,000.";
 
     let rng = PRNG.sfc64a();
     rng.init(0x3c3c_3c3c_3c3c_3c3c);

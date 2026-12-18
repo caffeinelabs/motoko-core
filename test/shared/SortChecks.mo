@@ -16,6 +16,7 @@ import Nat64 "../../src/Nat64";
 import Order "../../src/Order";
 import Runtime "../../src/Runtime";
 import VarArray "../../src/VarArray";
+import MergeSort "../../src/internal/MergeSort";
 import PRNG "../../src/internal/PRNG";
 
 module {
@@ -55,7 +56,8 @@ module {
 
   /// Lengths around which a sort that keeps sorted runs may change what it
   /// does with them, for n elements: 9 below 36, n / 4 below 64, 32 below
-  /// 256, n / 8 below 8,192, and n / bitlength(n) from there.
+  /// 256, n / 8 below 8,192, and n / bitlength(n) from there. The same as
+  /// longRunFor in src/internal/MergeSort.mo, the shortest run it keeps.
   public func runThreshold(n : Nat) : Nat {
     var bits = 0;
     while (2 ** bits <= n) bits += 1;
@@ -95,7 +97,8 @@ module {
   /// Every entry point that sorts: each must return the stable sort, and
   /// the copying ones must leave their input unchanged. All but Array.sort
   /// run VarArray.sortInPlace's sort on the same elements, so they must also
-  /// make the same number of comparisons.
+  /// make the same number of comparisons: Iter.sort sorts a prefix of a
+  /// larger array, and that must not change what the sort does.
   public func checkAllSorts(context : Text, keys : [Nat]) {
     let input = withIds(keys);
     let counter = Counter();
@@ -108,6 +111,24 @@ module {
       if (counter.calls != expectedCalls) {
         Runtime.trap(context # ", " # name # " made " # counter.calls.toText() # " comparisons, VarArray.sortInPlace " # expectedCalls.toText())
       }
+    };
+
+    // MergeSort.sortInPlace sorts a prefix, as Iter.sort uses it, and must not
+    // touch the rest: comparing an element after it traps, and the check
+    // below catches any write there
+    let n = input.size();
+    let sentinel : E = (0, n);
+    let prefix = VarArray.tabulate<E>(n + 3, func i = if (i < n) input[i] else sentinel);
+    func guarded(a : E, b : E) : Order.Order {
+      if (a.1 >= n or b.1 >= n) Runtime.trap(context # ", MergeSort.sortInPlace compared an element past the prefix");
+      counter.compare(a, b)
+    };
+    counter.calls := 0;
+    MergeSort.sortInPlace(prefix, n.toNat32(), guarded);
+    checkCalls("MergeSort.sortInPlace of a prefix");
+    checkStableSort(context # ", MergeSort.sortInPlace of a prefix", input, Array.tabulate(n, func i = prefix[i]));
+    if (prefix[n] != sentinel or prefix[n + 1] != sentinel or prefix[n + 2] != sentinel) {
+      Runtime.trap(context # ", MergeSort.sortInPlace wrote past the prefix")
     };
 
     let source = input.toVarArray<E>();

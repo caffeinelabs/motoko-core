@@ -1577,6 +1577,13 @@ module {
   /// Sorts the elements in the list according to `compare`.
   /// Sort is deterministic, stable, and in-place.
   ///
+  /// `compare` must be a total order: the same answer for the same two elements every time,
+  /// `compare(b, a)` the opposite of `compare(a, b)`, and transitive, for `#equal` as for
+  /// `#less`. Otherwise, for example for a comparison within a tolerance, the result holds
+  /// each element exactly once in an unspecified order, and the sort still takes
+  /// O(size * log(size)) comparisons, as long as `compare` does not
+  /// change the list.
+  ///
   /// Example:
   /// ```motoko include=import
   /// import Nat "mo:core/Nat";
@@ -1589,7 +1596,10 @@ module {
   /// assert list.toArray() == [1, 2, 3];
   /// ```
   ///
-  /// Runtime: O(size * log(size))
+  /// Runtime: O(size * log(size)). Input that is largely in order is sorted faster: a list that
+  /// is already sorted, or in descending order, takes O(size), and a sorted list with
+  /// `k` elements added at the end takes O(size + k * log(k)). A few sorted lists joined together
+  /// are also sorted faster than a list in random order.
   ///
   /// Space: O(size)
   ///
@@ -1624,6 +1634,12 @@ module {
   /// `compare`. `list` itself is not modified. Sort is deterministic and
   /// stable.
   ///
+  /// `compare` must be a total order: the same answer for the same two elements every time,
+  /// `compare(b, a)` the opposite of `compare(a, b)`, and transitive, for `#equal` as for
+  /// `#less`. Otherwise, for example for a comparison within a tolerance, the result holds
+  /// each element exactly once in an unspecified order, and the sort still takes
+  /// O(size * log(size)) comparisons.
+  ///
   /// Example:
   /// ```motoko include=import
   /// import Nat "mo:core/Nat";
@@ -1636,7 +1652,10 @@ module {
   /// assert sorted.toArray() == [1, 2, 3];
   /// ```
   ///
-  /// Runtime: O(size * log(size))
+  /// Runtime: O(size * log(size)). Input that is largely in order is sorted faster: a list that
+  /// is already sorted, or in descending order, takes O(size), and a sorted list with
+  /// `k` elements added at the end takes O(size + k * log(k)). A few sorted lists joined together
+  /// are also sorted faster than a list in random order.
   ///
   /// Space: O(size)
   ///
@@ -1675,9 +1694,9 @@ module {
     while (i < blockCount) {
       for (slot in blocks[i].values()) {
         switch (slot) {
-          case (?x) switch (compare(x, prev)) {
-            case (#greater or #equal) prev := x;
-            case (#less) return false
+          case (?x) switch (compare(prev, x)) {
+            case (#greater) return false;
+            case _ prev := x
           };
           case null return true
         }
