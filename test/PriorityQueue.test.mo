@@ -1,3 +1,5 @@
+// @testmode wasi
+
 import PriorityQueue "../src/PriorityQueue";
 import PriorityQueueSet "../bench/utils/PriorityQueueSet";
 import Nat "../src/Nat";
@@ -6,9 +8,10 @@ import Runtime "../src/Runtime";
 import Array "../src/Array";
 import Types "../src/Types";
 import VarArray "../src/VarArray";
-import Random "../src/Random";
 import Order "../src/Order";
 import Text "../src/Text";
+import Nat64 "../src/Nat64";
+import PRNG "../src/internal/PRNG";
 
 import { suite; test; expect } "mo:test";
 
@@ -321,13 +324,17 @@ func genOpsNatRandom(
   wPop : Nat,
   wClear : Nat
 ) : [PriorityQueueUpdateOperation<Nat>] {
-  let rng = Random.seed(randomSeed);
+  // The library's SFC64 generator: src/Random.mo has async functions,
+  // which a wasi test cannot compile.
+  let generator = PRNG.sfc64a();
+  generator.init(randomSeed);
+  func below(bound : Nat) : Nat = (generator.next() % bound.toNat64()).toNat();
   Array.tabulate(
     operationsCount,
     func(_) {
-      let aux = rng.natRange(0, wPush + wPop + wClear);
+      let aux = below(wPush + wPop + wClear);
       if (aux < wPush) {
-        #Push(rng.natRange(0, maxValueExclusive))
+        #Push(below(maxValueExclusive))
       } else if (aux < wPush + wPop) {
         #Pop
       } else {

@@ -1,3 +1,5 @@
+// @testmode wasi
+
 import Queue "../src/Queue";
 import PureQueue "../src/pure/Queue";
 import Iter "../src/Iter";
