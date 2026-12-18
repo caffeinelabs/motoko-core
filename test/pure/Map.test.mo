@@ -7,6 +7,7 @@ import Debug "../../src/Debug";
 import Array "../../src/Array";
 import Runtime "../../src/Runtime";
 import Text "../../src/Text";
+import Order "../../src/Order";
 
 import Suite "mo:matchers/Suite";
 import T "mo:matchers/Testable";
@@ -1191,6 +1192,78 @@ run(
           map.get(Nat.compare, 0)
         },
         M.equals(T.optional(T.textTestable, ?"Zero"))
+      )
+    ]
+  )
+);
+
+// The size of a map built from repeated keys counts each key once.
+func sizeMatchesEntries(map : Map.Map<Nat, Text>) : Bool {
+  map.size() == map.entries().toArray().size()
+};
+
+// Treats every two keys as equal, so a map built with it holds one entry.
+func allEqual(_ : Nat, _ : Nat) : Order.Order = #equal;
+
+run(
+  suite(
+    "repeated keys",
+    [
+      test(
+        "fromIter size counts a repeated key once",
+        Map.fromIter([(1, "a"), (1, "b"), (2, "c")].values(), Nat.compare).size(),
+        M.equals(T.nat(2))
+      ),
+      test(
+        "fromIter last value wins",
+        Map.fromIter([(1, "a"), (2, "c"), (1, "b")].values(), Nat.compare),
+        MapMatcher([(1, "b"), (2, "c")])
+      ),
+      test(
+        "fromIter size equals the number of entries",
+        do {
+          let entries = Array.tabulate(100, func i = (i % 7, debug_show i));
+          let map = Map.fromIter(entries.values(), Nat.compare);
+          checkMap(map);
+          map.size() == 7 and sizeMatchesEntries(map) and map.get(Nat.compare, 0) == ?"98"
+        },
+        M.equals(T.bool(true))
+      ),
+      test(
+        "toMap last value wins",
+        [(1, "a"), (1, "b"), (2, "c"), (2, "d")].values().toMap(Nat.compare),
+        MapMatcher([(1, "b"), (2, "d")])
+      ),
+      test(
+        "toMap size equals the number of entries",
+        sizeMatchesEntries([(1, "a"), (1, "b"), (2, "c"), (2, "d")].values().toMap(Nat.compare)),
+        M.equals(T.bool(true))
+      ),
+      test(
+        "fromIter with a compare that merges keys",
+        do {
+          let map = Map.fromIter([(1, "a"), (2, "b"), (3, "c")].values(), allEqual);
+          map.size() == 1 and sizeMatchesEntries(map)
+        },
+        M.equals(T.bool(true))
+      ),
+      test(
+        "filter with a compare that merges keys",
+        do {
+          let map = Map.fromIter([(1, "a"), (2, "b"), (3, "c")].values(), Nat.compare);
+          let filtered = map.filter(allEqual, func(_, _) = true);
+          filtered.size() == 1 and sizeMatchesEntries(filtered)
+        },
+        M.equals(T.bool(true))
+      ),
+      test(
+        "filterMap with a compare that merges keys",
+        do {
+          let map = Map.fromIter([(1, "a"), (2, "b"), (3, "c")].values(), Nat.compare);
+          let mapped = map.filterMap(allEqual, func(_, v) = ?v);
+          mapped.size() == 1 and sizeMatchesEntries(mapped)
+        },
+        M.equals(T.bool(true))
       )
     ]
   )

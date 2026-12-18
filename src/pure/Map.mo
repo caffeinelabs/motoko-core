@@ -1003,9 +1003,12 @@ module {
     public func fromIter<K, V>(i : Iter.Iter<(K, V)>, compare : (K, K) -> Order.Order) : Map<K, V> {
       var map = #leaf : Tree<K, V>;
       var size = 0;
-      for (val in i) {
-        map := add(map, compare, val.0, val.1);
-        size += 1
+      for ((key, value) in i) {
+        // Count only new keys: a repeated key replaces the value.
+        switch (swap(map, compare, key, value)) {
+          case (t, null) { map := t; size += 1 };
+          case (t, ?_) { map := t }
+        }
       };
       { root = map; size }
     };
@@ -1123,8 +1126,10 @@ module {
       var size = 0;
       func combine(acc : Tree<K, V>, key : K, value : V) : Tree<K, V> {
         if (criterion(key, value)) {
-          size += 1;
-          add(acc, compare, key, value)
+          switch (swap(acc, compare, key, value)) {
+            case (t, null) { size += 1; t };
+            case (t, ?_) { t }
+          }
         } else acc
       };
       { root = foldLeft(map.root, #leaf, combine); size }
@@ -1136,8 +1141,10 @@ module {
         switch (f(key, value1)) {
           case null { acc };
           case (?value2) {
-            size += 1;
-            add(acc, compare, key, value2)
+            switch (swap(acc, compare, key, value2)) {
+              case (t, null) { size += 1; t };
+              case (t, ?_) { t }
+            }
           }
         }
       };
@@ -1334,13 +1341,6 @@ module {
         case _ { (t, old) }
       }
     };
-
-    public func add<K, V>(
-      m : Tree<K, V>,
-      compare : (K, K) -> Order.Order,
-      key : K,
-      val : V
-    ) : Tree<K, V> = swap(m, compare, key, val).0;
 
     func balLeft<K, V>(left : Tree<K, V>, x : K, y : V, right : Tree<K, V>) : Tree<K, V> {
       switch (left, right) {
