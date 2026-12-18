@@ -945,9 +945,11 @@ suite(
       func() {
         // (deduplicate, pattern, g, i, j) on 9 elements, keeping every
         // other element; pattern 0 adds g elements in call i and removes
-        // them in call j, pattern 1 removes g and adds them back later,
-        // pattern 2 removes g and adds them back in call i, pattern 3
-        // clears in call i and refills in call j
+        // them in call j, pattern 1 removes g in call i and adds them back
+        // in call j, pattern 2 removes g and adds them back in call i. On
+        // 9 elements retain makes calls 0 to 8 and deduplicate 0 to 7, or
+        // more after elements are added; each case checks that its
+        // changes ran. A clear and a refill traps in both, see above.
         let cases : [(Bool, Nat, Nat, Nat, Nat)] = [
           (false, 0, 1, 7, 8),
           (false, 0, 1, 7, 9),
@@ -956,17 +958,18 @@ suite(
           (true, 0, 1, 7, 8),
           (true, 0, 2, 0, 9),
           (true, 1, 2, 0, 1),
-          (true, 1, 2, 8, 9),
-          (true, 2, 3, 1, 2),
-          (true, 3, 2, 8, 9)
+          (true, 1, 2, 4, 5),
+          (true, 2, 3, 1, 2)
         ];
         for ((dedup, pattern, g, i, j) in cases.values()) {
           let list = List.tabulate<Nat>(9, func k = if dedup k / 2 else k);
           var call = 0;
           var removed = 0;
+          var ran = 0;
           func change() : Bool {
             let c = call;
             call += 1;
+            if (c == i or (c == j and pattern != 2)) ran += 1;
             switch pattern {
               case 0 {
                 if (c == i) for (k in Nat.range(0, g)) list.add(1000 + k);
@@ -976,20 +979,17 @@ suite(
                 if (c == i) for (_ in Nat.range(0, g)) if (list.removeLast() != null) removed += 1;
                 if (c == j) for (_ in Nat.range(0, removed)) list.add(2000)
               };
-              case 2 {
+              case _ {
                 if (c == i) {
                   for (_ in Nat.range(0, g)) ignore list.removeLast();
                   for (_ in Nat.range(0, g)) list.add(3000)
                 }
-              };
-              case _ {
-                if (c == i) { removed := list.size(); list.clear() };
-                if (c == j) for (_ in Nat.range(0, removed)) list.add(4000)
               }
             };
             c % 2 == 0
           };
           if dedup list.deduplicate(func(_ : Nat, _ : Nat) : Bool = not change()) else list.retain(func _ = change());
+          if (ran != (if (pattern == 2) 1 else 2)) Runtime.trap("a change did not run, case " # debug_show (dedup, pattern, g, i, j));
           assertValid(list)
         }
       }
